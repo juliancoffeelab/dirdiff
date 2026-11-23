@@ -118,6 +118,10 @@ live in skills under `.agents/skills/`.
   The sole exception is a private `_x/__init__.py`, which is empty.
 - Code outside a package imports its public items from the package root, never
   from its submodules.
+- Tests are the exception, because Python offers no better way to reach what
+  they check: a test may import a package's public submodules and read private
+  attributes or call private methods. A private `_x` package stays closed to
+  tests too, and the ban on patching still holds.
 - A top-level package's shared contracts, types, helpers, and invariants belong
   in its `base.py`. Modules anywhere inside that top-level package import those
   internals from its `base.py`, not from the package facade.
