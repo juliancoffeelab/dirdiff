@@ -30,6 +30,11 @@ live in skills under `.agents/skills/`.
   the user when the resolution changes behavior, architecture, scope or an
   invariant.
 
+### Git
+
+- When a user asks you to create an issue or a pull request, state clearly that
+  you are an agent working on behalf of a user, and state your model and harness.
+
 ## Contracts and failures
 
 - Fallbacks, compatibility shims, silent recovery, invented defaults and
