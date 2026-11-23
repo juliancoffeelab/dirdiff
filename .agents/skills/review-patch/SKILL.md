@@ -112,6 +112,12 @@ review and three `wait` calls in a row time out with `reviews` showing nothing
 waiting on the reviewer. Until then your turn does not end: answering every
 Thread is one round, not the end of the review.
 
+Close each round on the board with one whole-review Comment, in a Thread of
+your own that you reuse, whose first line carries the counts:
+`✅ No objections · 21 findings, 21 resolved` or
+`❌ 3 objections remain · 21 findings, 18 resolved`, followed by what you read
+this round. A round with nothing to report still gets its line.
+
 ## Rules
 
 - Times are UTC.

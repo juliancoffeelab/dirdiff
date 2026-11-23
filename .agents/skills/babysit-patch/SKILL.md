@@ -48,8 +48,9 @@ with `--identity-from S.json` (the session of a review you already joined).
   participant may comment on, resolve or reopen any Thread.
 - A comment hands the Thread to the other role: after yours it is
   `waiting on reviewer`. A browser-made Thread may say `both`.
-- Resolve a Thread when its finding is addressed and verified; reopen it with a
-  comment when it turns out not to be.
+- The reviewer resolves its findings, after checking your answer; you answer
+  and hand the Thread back. You resolve the Threads you opened. Reopen a
+  Thread with a comment when it turns out not to be settled.
 - Delete a Thread, or edit or remove a Comment that is not yours, only when the
   human explicitly asks.
 - `capture` after changing code. The Snapshot id changing is normal. The
@@ -128,3 +129,16 @@ only channel and you wait:
   responses in snapshot 19 through activity 91; recheck them"), not comment
   bodies. Do not read accepted actions back. Do not claim completion while
   Threads wait on the author or the reviewer still objects.
+- The review ends with a verdict, whichever way it ended. Its headline is the
+  first line of your report to the human and of a whole-review Thread, with
+  the counts from `threads --all`:
+
+  ```text
+  ✅ REVIEWED · 21 findings, 21 resolved, 0 open · reviewer confirmed no objections
+  ❌ OPEN · 21 findings, 18 resolved, 3 open (2 waiting on author, 1 on reviewer)
+  ❓ UNCONFIRMED · 21 findings, 21 resolved, 0 open · reviewer has not confirmed
+  ```
+
+  ✅ needs the reviewer's own closing statement; a reviewer that stopped
+  answering gives ❓. Under the headline: the Tab, the Snapshot id, and for
+  ❌ or ❓ the open Thread ids and who acts next.
