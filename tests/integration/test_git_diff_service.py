@@ -9,7 +9,7 @@ from dirdiff.formats import ComposeContext, Composer
 from dirdiff.util import Nothing, Ok, Some
 
 
-def test_untracked_lazy_file_can_be_loaded_from_worktree(
+def test_untracked_file_loads_from_the_worktree_of_an_unborn_repository(
     tmp_path: Path,
 ) -> None:
     subprocess.run(

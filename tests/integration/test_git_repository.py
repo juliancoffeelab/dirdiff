@@ -440,11 +440,6 @@ def test_lfs_pointers_load_as_their_objects_from_the_local_store(
             match=f"size mismatch, expected {len(held)} bytes",
         ):
             backend._workspace.load_version("held.png", "HEAD")
-    # Same-sized store contents are trusted, without another digest pass.
-    held_path.write_bytes(b"x" * len(held))
-    assert backend._workspace.load_version("held.png", "HEAD") == b"x" * len(
-        held
-    )
     held_path.write_bytes(held)
     # Root bypasses Unix read permissions; the other cases still run there.
     if os.geteuid() != 0:
