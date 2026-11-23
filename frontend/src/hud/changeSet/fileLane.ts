@@ -134,7 +134,6 @@ export type FileLaneArgs = {
 export type FileLane = {
   automaticTotal: number;
   fileState(fileIndex: number): FileState;
-  fileStates: Accessor<readonly FileState[]>;
   admitted(fileIndex: number): boolean;
   processed: Accessor<number>;
   activity: Accessor<FileLaneActivity | null>;
@@ -174,8 +173,8 @@ export function createFileLane(args: FileLaneArgs): FileLane {
       { phase: "idle" },
       {
         // Signals lack the store's write deduplication, and every redundant
-        // notification costs a full-manifest fileStates pass, so writes that
-        // do not change the observable view must not notify (the lane joins
+        // notification wakes this File's card and tree row, so writes that do
+        // not change the observable view must not notify (the lane joins
         // in-flight prefetches and replays recorded failures, both of which
         // re-write the value already present).
         equals: (a, b) =>
@@ -332,9 +331,6 @@ export function createFileLane(args: FileLaneArgs): FileLane {
         activity: "queued" as const,
       };
     }),
-  );
-  const fileStates = createMemo(() =>
-    fileStateAccessors.map((fileState) => fileState()),
   );
 
   // Synthetic backpressure: admission mounts the body, which is heavy.
@@ -710,7 +706,6 @@ export function createFileLane(args: FileLaneArgs): FileLane {
         `File lane is missing the state for index ${fileIndex}.`,
       )();
     },
-    fileStates,
     admitted(fileIndex: number): boolean {
       return admittedFiles[fileIndex] === true;
     },

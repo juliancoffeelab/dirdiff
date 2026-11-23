@@ -83,9 +83,33 @@ fetch.
 
 ## Hunk display
 
-`ChangeSet` mirrors selected-hunk display data from the authoritative DOM into
-one `HunkDisplay` signal through one `MutationObserver`. `DebugHud`, `FileCard`
-headers and FileTree highlighting read it; navigation and selection never do.
+`ChangeSetShell` mirrors selected-hunk display data from the authoritative DOM
+through one `MutationObserver` into three separate pieces: the selected File's
+index (a signal FileTree highlighting reads), each File's local position (a
+store entry per manifest File, read by that File's `FileCard` header) and the
+position across all Files (a signal only `DebugHud` reads). Navigation and
+selection never read them. They stay separate because Solid 1.x marks and
+re-checks every computation downstream of a written signal even when a memo in
+between yields an unchanged value: hung off the global position, which changes
+on every selection and every File's load, each publish would walk every header
+and every FileTree row. Before the first calculation a File's position reads
+null.
+
+The mirror holds per-FileCard target counts and re-reads only the cards whose
+watched attributes changed; a selection-only change re-reads no counts. It
+re-reads the selected card's targets only when that card, its targets or its
+selection changed, and otherwise reuses the selected local position. It reads
+every card on its first calculation and when a replacement snapshot mounts new
+cards. Each calculation also sums the cached per-File counts (arithmetic over
+the manifest, no DOM reads) to publish the global position, whether or not
+`DebugHud` is open. Each File's local position lives in one store entry that
+only that File's header reads, so a File's load re-reads only its own card's
+DOM and wakes only its own header and, while it is open, `DebugHud`.
+
+A `FileCard` header shows only its own File's position. The position across
+all Files appears only in `DebugHud`, because every selection change and every
+File's load changes it, and showing it in every header would rewrite every
+header each time.
 
 ## FileTree
 

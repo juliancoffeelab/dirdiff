@@ -1,5 +1,6 @@
 import {
   Show,
+  batch,
   createMemo,
   createSignal,
   onCleanup,
@@ -7,8 +8,9 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js";
+import { createStore, type SetStoreFunction } from "solid-js/store";
 import { useToasts } from "../../comp/Toasts";
-import { assert } from "../../utils";
+import { assert, expect } from "../../utils";
 import {
   fileCardIndex,
   fileCardsIn,
@@ -22,18 +24,23 @@ import {
   hunkTargetsOf,
   readHunkIdentity,
   readHunkSet,
-  selectedFileCard,
   storedHunkTarget,
   useNavigation,
 } from "../navigation";
 
+type GlobalSelectedHunk = {
+  position: HunkPosition;
+  hasMore: boolean;
+};
+
+// Separate readers, because Solid marks everything downstream of a written
+// signal even when a memo in between yields the same value: each File's
+// position and the selected File must not hang off the global position, which
+// changes on every selection and every File's load.
 export type HunkDisplay = {
-  selectedFileIndex: number | null;
-  globalSelectedHunk: {
-    position: HunkPosition;
-    hasMore: boolean;
-  };
-  fileSelectedHunks: ReadonlyMap<number, HunkPosition>;
+  selectedFileIndex: Accessor<number | null>;
+  // Null until the first calculation.
+  fileSelectedHunk(fileIndex: number): HunkPosition | null;
 };
 
 type ChangeSetShellProps = {
@@ -48,12 +55,18 @@ type ChangeSetShellProps = {
   onHelpOpenChange: (open: boolean) => void;
   onToggleDebug: () => void;
   onToggleOptions: () => void;
-  children: (hunkDisplay: Accessor<HunkDisplay | null>) => JSX.Element;
+  children: (hunkDisplay: HunkDisplay) => JSX.Element;
 };
 
 export function ChangeSetShell(props: ChangeSetShellProps): JSX.Element {
   let root!: HTMLElement;
-  const [hunkDisplay, setHunkDisplay] = createSignal<HunkDisplay | null>(null);
+  const [selectedFileIndex, setSelectedFileIndex] = createSignal<number | null>(
+    null,
+  );
+  const [globalSelectedHunk, setGlobalSelectedHunk] =
+    createSignal<GlobalSelectedHunk | null>(null);
+  // Indexed by manifest File: a FileCard reads only its own entry.
+  const [filePositions, setFilePositions] = createStore<HunkPosition[]>([]);
 
   // Native document listener: a drag may start anywhere in the ChangeSet and
   // CSS
@@ -91,18 +104,21 @@ export function ChangeSetShell(props: ChangeSetShellProps): JSX.Element {
           onToggleDebug={props.onToggleDebug}
           onToggleOptions={props.onToggleOptions}
         />
-        {props.children(hunkDisplay)}
+        {props.children({
+          selectedFileIndex,
+          fileSelectedHunk: (fileIndex) => filePositions[fileIndex] ?? null,
+        })}
         <HunkDisplayObserver
           root={() => root}
-          onDisplayChange={(display) => setHunkDisplay(display)}
+          setFilePositions={setFilePositions}
+          onDisplayChange={(display) => {
+            setSelectedFileIndex(display.selectedFileIndex);
+            setGlobalSelectedHunk(display.globalSelectedHunk);
+          }}
         />
         <div class="hud-stack">
           <Show when={props.debugOpen}>
-            <DebugHud
-              globalSelectedHunk={() =>
-                hunkDisplay()?.globalSelectedHunk ?? null
-              }
-            />
+            <DebugHud globalSelectedHunk={globalSelectedHunk} />
           </Show>
           <HintHud
             helpOpen={props.helpOpen}
@@ -249,7 +265,7 @@ type DebugMetrics = {
 };
 
 type DebugHudProps = {
-  globalSelectedHunk: Accessor<HunkDisplay["globalSelectedHunk"] | null>;
+  globalSelectedHunk: Accessor<GlobalSelectedHunk | null>;
 };
 
 type HintHudProps = {
@@ -382,9 +398,11 @@ function DebugHud(props: DebugHudProps): JSX.Element {
   return (
     <div class="debug-hud" aria-label="Developer metrics">
       <DebugMetric label="FPS" value={metrics().fps} />
-      <DebugMetric label="Nodes" value={metrics().nodes} />
-      <DebugMetric label="Spans" value={metrics().spans} />
-      <DebugMetric label="Hunks" value={hunkMetric()} />
+      <div class="debug-hud-counts">
+        <DebugMetric label="Nodes" value={metrics().nodes} />
+        <DebugMetric label="Spans" value={metrics().spans} />
+        <DebugMetric label="Hunks" value={hunkMetric()} />
+      </div>
     </div>
   );
 }
@@ -398,9 +416,15 @@ function DebugMetric(props: { label: string; value: string }): JSX.Element {
   );
 }
 
+type CalculatedHunkDisplay = {
+  selectedFileIndex: number | null;
+  globalSelectedHunk: GlobalSelectedHunk;
+};
+
 type HunkDisplayObserverProps = {
   root: Accessor<HTMLElement>;
-  onDisplayChange: (display: HunkDisplay) => void;
+  setFilePositions: SetStoreFunction<HunkPosition[]>;
+  onDisplayChange: (display: CalculatedHunkDisplay) => void;
 };
 
 function HunkDisplayObserver(props: HunkDisplayObserverProps): null {
@@ -408,179 +432,195 @@ function HunkDisplayObserver(props: HunkDisplayObserverProps): null {
   onMount(() => {
     const root = props.root();
 
-    // Per-card facts from the last full calculation. `offset` and
-    // `participating` do not change on selection-only mutations, so the
-    // selective path reuses them; a full walk replaces the map wholesale.
-    type CardStats = {
-      fileIndex: number;
+    // The DOM stays the authority; these mirror it per FileCard, indexed by
+    // manifest File, so a mutated card is re-read alone. `stable` counts every
+    // target, skipped ones included; `more` says that loading or expansion can
+    // still add targets.
+    type CardFacts = {
+      stable: number;
       participating: number;
-      offset: number;
+      more: boolean;
     };
-    let cardStats: Map<HTMLElement, CardStats> | null = null;
-    let lastDisplay: HunkDisplay | null = null;
+    let cards: HTMLElement[] = [];
+    let facts: CardFacts[] = [];
+    let selectedCard: HTMLElement | null = null;
+    // The selected card's 1-based target position, reused while neither that
+    // card's targets nor its selection changed.
+    let selectedLocalCurrent: number | null = null;
+    // Cards whose targets may have changed, and cards that gained or lost the
+    // selection, since the last calculation.
+    const changedCards = new Set<HTMLElement>();
+    const reselectedCards = new Set<HTMLElement>();
 
-    function calculateDisplay(): HunkDisplay {
-      const cards = fileCardsIn(root);
-      const selectedCard = selectedFileCard(root);
-      if (cards.length === 0) {
+    function readFacts(card: HTMLElement, fileIndex: number): CardFacts {
+      const hunkSet = readHunkSet(card);
+      const targets = hunkTargetsOf(card);
+      for (const target of targets) {
         assert(
-          selectedCard === null,
-          "Empty ChangeSet contains a selected FileCard.",
+          readHunkIdentity(target).fileIndex === fileIndex,
+          `FileCard ${fileIndex} contains a hunk with invalid coordinates.`,
         );
-        cardStats = new Map();
-        return {
-          selectedFileIndex: null,
-          globalSelectedHunk: {
-            position: { current: null, total: 0 },
-            hasMore: false,
-          },
-          fileSelectedHunks: new Map(),
-        };
       }
-      assert(
-        selectedCard !== null,
-        "A non-empty ChangeSet requires exactly one selected FileCard.",
-      );
-
-      let stablePositionOffset = 0;
-      let participatingTotal = 0;
-      let selectedCurrent: number | null = null;
-      let selectedFileIndex: number | null = null;
-      let hasMore = false;
-      const fileSelectedHunks = new Map<number, HunkPosition>();
-      const stats = new Map<HTMLElement, CardStats>();
-
-      cards.forEach((card) => {
-        const fileIndex = fileCardIndex(card);
-        const hunkSet = readHunkSet(card);
-        const targets = hunkTargetsOf(card);
-        for (const target of targets) {
-          assert(
-            readHunkIdentity(target).fileIndex === fileIndex,
-            `FileCard ${fileIndex} contains a hunk with invalid coordinates.`,
-          );
-        }
-        const participatingTargets = targets.filter(hunkParticipates);
-        hasMore ||=
-          hunkSet.kind === "husk" || hunkSet.kind === "lazy" || hunkSet.skipped;
-        let localCurrent: number | null = null;
-        if (card === selectedCard) {
-          selectedFileIndex = fileIndex;
-          const selectedTarget = storedHunkTarget(card, targets);
-          localCurrent = targets.indexOf(selectedTarget) + 1;
-          selectedCurrent = stablePositionOffset + localCurrent;
-        }
-        const localTotal = participatingTargets.length;
-        fileSelectedHunks.set(fileIndex, {
-          current: localCurrent,
-          total: localTotal,
-        });
-        stats.set(card, {
-          fileIndex,
-          participating: localTotal,
-          offset: stablePositionOffset,
-        });
-        stablePositionOffset += targets.length;
-        participatingTotal += localTotal;
-      });
-
-      assert(
-        selectedFileIndex !== null && selectedCurrent !== null,
-        "Selected hunk has no calculable DOM position.",
-      );
-      cardStats = stats;
       return {
-        selectedFileIndex,
-        globalSelectedHunk: {
-          position: { current: selectedCurrent, total: participatingTotal },
-          hasMore,
-        },
-        fileSelectedHunks,
+        stable: targets.length,
+        participating: targets.filter(hunkParticipates).length,
+        more:
+          hunkSet.kind === "husk" || hunkSet.kind === "lazy" || hunkSet.skipped,
       };
     }
 
-    function calculateSelectionDisplay(): HunkDisplay | null {
-      if (cardStats === null || lastDisplay === null) {
-        return null;
-      }
-      const card = selectedFileCard(root);
-      assert(
-        card !== null,
-        "A non-empty ChangeSet requires exactly one selected FileCard.",
-      );
-      const stats = cardStats.get(card);
-      if (stats === undefined) {
-        return null;
-      }
-      const targets = hunkTargetsOf(card);
-      const selectedTarget = storedHunkTarget(card, targets);
-      const localCurrent = targets.indexOf(selectedTarget) + 1;
-      const fileSelectedHunks = new Map(lastDisplay.fileSelectedHunks);
-      const previousIndex = lastDisplay.selectedFileIndex;
-      if (previousIndex !== null && previousIndex !== stats.fileIndex) {
-        const previous = fileSelectedHunks.get(previousIndex);
-        if (previous !== undefined) {
-          fileSelectedHunks.set(previousIndex, {
-            current: null,
-            total: previous.total,
-          });
+    // Scroll-follow changes selection on every eligible scroll, so a
+    // selection-only calculation re-reads no card's targets but the selected
+    // one's. `reindex` reads every card: the first calculation, and a
+    // replacement snapshot's new cards.
+    function calculateDisplay(reindex: boolean): CalculatedHunkDisplay {
+      if (reindex) {
+        cards = fileCardsIn(root);
+        facts = cards.map((card, fileIndex) => {
+          assert(
+            fileCardIndex(card) === fileIndex,
+            "FileCards must keep manifest order.",
+          );
+          return readFacts(card, fileIndex);
+        });
+      } else {
+        for (const card of changedCards) {
+          const fileIndex = fileCardIndex(card);
+          facts[fileIndex] = readFacts(card, fileIndex);
         }
       }
-      fileSelectedHunks.set(stats.fileIndex, {
-        current: localCurrent,
-        total: stats.participating,
+
+      const previousCard = reindex ? null : selectedCard;
+      const selected = (
+        reindex
+          ? cards
+          : [
+              ...new Set([
+                ...reselectedCards,
+                ...(previousCard === null ? [] : [previousCard]),
+              ]),
+            ]
+      ).filter((card) => card.dataset.selectedHunkIndex !== undefined);
+      if (cards.length === 0) {
+        assert(
+          selected.length === 0,
+          "Empty ChangeSet contains a selected FileCard.",
+        );
+      } else {
+        assert(
+          selected.length === 1,
+          "A non-empty ChangeSet requires exactly one selected FileCard.",
+        );
+      }
+      selectedCard = selected[0] ?? null;
+
+      let selectedFileIndex: number | null = null;
+      if (selectedCard === null) {
+        selectedLocalCurrent = null;
+      } else {
+        selectedFileIndex = fileCardIndex(selectedCard);
+        if (
+          selectedCard !== previousCard ||
+          changedCards.has(selectedCard) ||
+          reselectedCards.has(selectedCard)
+        ) {
+          const targets = hunkTargetsOf(selectedCard);
+          selectedLocalCurrent =
+            targets.indexOf(storedHunkTarget(selectedCard, targets)) + 1;
+        }
+      }
+      const localCurrent = selectedLocalCurrent;
+      let stablePositionOffset = 0;
+      let participatingTotal = 0;
+      let hasMore = false;
+      facts.forEach((cardFacts, fileIndex) => {
+        if (selectedFileIndex !== null && fileIndex < selectedFileIndex) {
+          stablePositionOffset += cardFacts.stable;
+        }
+        participatingTotal += cardFacts.participating;
+        hasMore ||= cardFacts.more;
       });
+
+      const position = (fileIndex: number): HunkPosition => ({
+        current: fileIndex === selectedFileIndex ? localCurrent : null,
+        total: expect(facts[fileIndex], "Every FileCard has hunk facts.")
+          .participating,
+      });
+      if (reindex) {
+        props.setFilePositions(
+          facts.map((_, fileIndex) => position(fileIndex)),
+        );
+      } else {
+        for (const card of new Set([
+          ...changedCards,
+          ...(previousCard === null ? [] : [previousCard]),
+          ...(selectedCard === null ? [] : [selectedCard]),
+        ])) {
+          const fileIndex = fileCardIndex(card);
+          props.setFilePositions(fileIndex, position(fileIndex));
+        }
+      }
       return {
-        selectedFileIndex: stats.fileIndex,
+        selectedFileIndex,
         globalSelectedHunk: {
           position: {
-            current: stats.offset + localCurrent,
-            total: lastDisplay.globalSelectedHunk.position.total,
+            current:
+              localCurrent === null
+                ? null
+                : stablePositionOffset + localCurrent,
+            total: participatingTotal,
           },
-          hasMore: lastDisplay.globalSelectedHunk.hasMore,
+          hasMore,
         },
-        fileSelectedHunks,
       };
     }
 
     let alive = true;
     let observer: MutationObserver | null = null;
-    let queuedKind: "selective" | "full" | null = null;
+    let queued = false;
     onCleanup(() => {
       alive = false;
       observer?.disconnect();
     });
 
     // TextDiffGrid places its row targets during mount, after FileCard updates
-    // `data-hunk-set`; the microtask waits for that to finish. A queued full
-    // calculation subsumes a selective one, never the reverse.
-    function queueDisplayCalculation(kind: "selective" | "full"): void {
-      if (queuedKind !== null) {
-        if (kind === "full") {
-          queuedKind = "full";
-        }
+    // `data-hunk-set`; the microtask waits for that to finish.
+    function queueDisplayCalculation(): void {
+      if (queued) {
         return;
       }
-      queuedKind = kind;
+      queued = true;
       queueMicrotask(() => {
-        const runKind = queuedKind;
-        queuedKind = null;
+        queued = false;
         if (!alive) {
           return;
         }
-        if (renderDamaged(root)) {
-          // The renderer already exposed terminal local damage and its Toast.
-          // Preserve the last successful display without repair or duplication.
-          observer?.disconnect();
-          return;
-        }
         try {
-          const display =
-            runKind === "selective"
-              ? (calculateSelectionDisplay() ?? calculateDisplay())
-              : calculateDisplay();
-          lastDisplay = display;
-          props.onDisplayChange(display);
+          const mutated = [...changedCards, ...reselectedCards];
+          // A replacement snapshot mounts new cards in place of the indexed
+          // ones.
+          const reindex =
+            cards.length === 0 ||
+            mutated.some(
+              (card) =>
+                !card.isConnected || cards[fileCardIndex(card)] !== card,
+            );
+          if (
+            reindex
+              ? renderDamaged(root)
+              : mutated.some((card) =>
+                  card.hasAttribute("data-file-render-error"),
+                )
+          ) {
+            // The renderer already exposed terminal local damage and its
+            // Toast. Preserve the last successful display without repair or
+            // duplication.
+            observer?.disconnect();
+            return;
+          }
+          // Readers see one calculation whole: a header's position, the FileTree
+          // highlight and DebugHud never disagree about the selected File.
+          batch(() => props.onDisplayChange(calculateDisplay(reindex)));
         } catch (error) {
           observer?.disconnect();
           toast.showError(
@@ -590,6 +630,8 @@ function HunkDisplayObserver(props: HunkDisplayObserverProps): null {
               : new Error("Hunk display calculation threw a non-Error value."),
           );
         }
+        changedCards.clear();
+        reselectedCards.clear();
       });
     }
 
@@ -601,13 +643,17 @@ function HunkDisplayObserver(props: HunkDisplayObserverProps): null {
         return;
       }
       observer = new MutationObserver((records) => {
-        queueDisplayCalculation(
-          records.every(
-            (record) => record.attributeName === "data-selected-hunk-index",
-          )
-            ? "selective"
-            : "full",
-        );
+        for (const record of records) {
+          assert(
+            record.target instanceof HTMLElement,
+            "Hunk display attributes belong to FileCards.",
+          );
+          (record.attributeName === "data-selected-hunk-index"
+            ? reselectedCards
+            : changedCards
+          ).add(record.target);
+        }
+        queueDisplayCalculation();
       });
       // data-selected-hunk-kind and data-selected-hunk-bay are deliberately
       // not watched: selectHunk() writes the index attribute on every
@@ -622,7 +668,7 @@ function HunkDisplayObserver(props: HunkDisplayObserverProps): null {
           "data-file-render-error",
         ],
       });
-      queueDisplayCalculation("full");
+      queueDisplayCalculation();
     });
   });
   return null;

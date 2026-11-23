@@ -2,12 +2,10 @@ import {
   For,
   Show,
   batch,
-  createEffect,
   createMemo,
   createSignal,
   onCleanup,
   onMount,
-  type Accessor,
   type JSX,
 } from "solid-js";
 import { createStore, type SetStoreFunction } from "solid-js/store";
@@ -45,6 +43,7 @@ import {
   fileDisplayName,
   manifestEntryKey,
   manifestFilesInOrder,
+  type FileLane,
   type FileLaneActivity,
   type FileLaneLineTarget,
   type FileState,
@@ -296,7 +295,7 @@ type ChangeSetSnapshotProps = {
   fileTreeOpen: boolean;
   profile: StoredProfile | null;
   appHeaderOutlets: AppHeaderOutlets;
-  hunkDisplay: Accessor<HunkDisplay | null>;
+  hunkDisplay: HunkDisplay;
   state: ChangeSetState;
   setState: SetStoreFunction<ChangeSetState>;
   onFileTreeOpenChange(open: boolean): void;
@@ -310,7 +309,8 @@ type ReviewSnapshotBoundaryProps = Omit<ChangeSetSnapshotProps, "engine"> & {
 };
 
 type ChangeSetFileLaneProps = ChangeSetSnapshotProps & {
-  onFileNavigabilityChange(indexes: ReadonlySet<number>): void;
+  // The mounted lane's per-File reader, then null when that lane is disposed.
+  onFileNavigabilityChange(fileState: FileLane["fileState"] | null): void;
   onInlineHistoryTargetChange(target: HTMLElement): void;
 };
 
@@ -379,9 +379,9 @@ function ReviewSnapshotBoundary(
     );
     reviewFileIndexes.set(key, fileIndex);
   });
-  const [navigableFileIndexes, setNavigableFileIndexes] = createSignal<
-    ReadonlySet<number>
-  >(new Set());
+  const [laneFileState, setLaneFileState] = createSignal<
+    FileLane["fileState"] | null
+  >(null);
   // The inline History toggle portals into the third ChangeSet grid child; the
   // Split toggle and the panel live in History's own fixed host.
   const [inlineHistoryTarget, setInlineHistoryTarget] =
@@ -394,19 +394,25 @@ function ReviewSnapshotBoundary(
     );
   }
 
+  // Tracks the one File asked about, so a go-to control wakes for its own
+  // File's transitions only.
+  function fileNavigable(fileIndex: number): boolean {
+    return laneFileState()?.(fileIndex).state === "full";
+  }
+
   function canViewReviewThread(point: ThreadCodePoint): boolean {
-    return navigableFileIndexes().has(reviewFileIndex(point.file));
+    return fileNavigable(reviewFileIndex(point.file));
   }
 
   function canViewReviewFile(file: ReviewFilePair): boolean {
-    return navigableFileIndexes().has(reviewFileIndex(file));
+    return fileNavigable(reviewFileIndex(file));
   }
 
   async function viewReviewThread(
     point: ThreadCodePoint,
   ): Promise<LineCell | null> {
     const fileIndex = reviewFileIndex(point.file);
-    if (!navigableFileIndexes().has(fileIndex)) {
+    if (!fileNavigable(fileIndex)) {
       throw new Error("Review navigation requires a loaded File.");
     }
     const bay = point.bay;
@@ -434,7 +440,7 @@ function ReviewSnapshotBoundary(
 
   async function viewReviewFileStart(file: ReviewFilePair): Promise<void> {
     const fileIndex = reviewFileIndex(file);
-    if (!navigableFileIndexes().has(fileIndex)) {
+    if (!fileNavigable(fileIndex)) {
       throw new Error("Review navigation requires a loaded File.");
     }
     await navigation.navigate({ kind: "file-start", fileIndex });
@@ -442,7 +448,7 @@ function ReviewSnapshotBoundary(
 
   async function viewReviewOrigin(point: ThreadCodePoint): Promise<void> {
     const fileIndex = reviewFileIndex(point.file);
-    if (!navigableFileIndexes().has(fileIndex)) {
+    if (!fileNavigable(fileIndex)) {
       throw new Error("Review navigation requires a loaded File.");
     }
     const result = await navigation.navigate({
@@ -492,7 +498,9 @@ function ReviewSnapshotBoundary(
             setState={props.setState}
             onFileTreeOpenChange={props.onFileTreeOpenChange}
             onFileSequenceChange={props.onFileSequenceChange}
-            onFileNavigabilityChange={setNavigableFileIndexes}
+            onFileNavigabilityChange={(fileState) =>
+              setLaneFileState(() => fileState)
+            }
             onInlineHistoryTargetChange={setInlineHistoryTarget}
           />
         )}
@@ -644,47 +652,39 @@ function ChangeSetSnapshot(props: ChangeSetFileLaneProps): JSX.Element {
         .aggressive_folds,
   );
 
-  // The lane knows nothing about review, so this effect hands the set of Full
-  // indexes across. Cleanup publishes the empty set because the review
-  // boundary outlives this engine-keyed snapshot.
-  createEffect(() => {
-    const navigable = new Set<number>();
-    for (const [fileIndex, state] of lane.fileStates().entries()) {
-      if (state.state === "full") {
-        navigable.add(fileIndex);
-      }
-    }
-    props.onFileNavigabilityChange(navigable);
-  });
-  onCleanup(() => props.onFileNavigabilityChange(new Set()));
+  // The lane knows nothing about review, so the snapshot hands its per-File
+  // reader across. Cleanup withdraws it because the review boundary outlives
+  // this engine-keyed snapshot.
+  props.onFileNavigabilityChange(lane.fileState);
+  onCleanup(() => props.onFileNavigabilityChange(null));
 
   function stateForManifestFile(file: ManifestFile): FileState {
-    const fileIndex = expect(
-      fileIndexByKey.get(manifestEntryKey(file.entry)),
-      `ChangeSet cannot index ${fileDisplayName(file.entry)} for directory reachability.`,
-    );
-    return expect(
-      lane.fileStates()[fileIndex],
-      `ChangeSet is missing state for ${fileDisplayName(file.entry)}.`,
+    return lane.fileState(
+      expect(
+        fileIndexByKey.get(manifestEntryKey(file.entry)),
+        `ChangeSet cannot index ${fileDisplayName(file.entry)} for directory reachability.`,
+      ),
     );
   }
 
-  const directoryExpansion = createMemo(() =>
-    calculateDirectoryExpansion(
-      props.manifest.tree,
-      stateForManifestFile,
-      props.state.fileExpansion,
-    ),
+  const directoryExpansion = calculateDirectoryExpansion(
+    props.manifest.tree,
+    stateForManifestFile,
+    () => props.state.fileExpansion,
   );
 
-  const failedFiles = createMemo(
-    () =>
-      lane
-        .fileStates()
-        .filter(
-          (state) => state.state === "lazy" && state.file.kind === "error",
-        ).length,
+  // One boolean memo per File: the count below reruns when a File starts or
+  // stops being failed, not on every File's every transition.
+  const fileFailed = orderedFiles.map((_, fileIndex) =>
+    createMemo(() => {
+      const state = lane.fileState(fileIndex);
+      return state.state === "lazy" && state.file.kind === "error";
+    }),
   );
+  const failedFiles = createMemo(
+    () => fileFailed.filter((failed) => failed()).length,
+  );
+
   const sequenceState = createMemo<FileSequenceState>(() => {
     const active = lane.activity();
     if (active !== null) {
@@ -734,12 +734,10 @@ function ChangeSetSnapshot(props: ChangeSetFileLaneProps): JSX.Element {
         >
           <FileTree
             tree={props.manifest.tree}
-            states={lane.fileStates}
+            stateForFile={lane.fileState}
             open={props.fileTreeOpen}
             view={props.view}
-            selectedFileIndex={() =>
-              props.hunkDisplay()?.selectedFileIndex ?? null
-            }
+            selectedFileIndex={props.hunkDisplay.selectedFileIndex}
             directoryExpansion={directoryExpansion}
             fileExpansion={() => props.state.fileExpansion}
             renderMode={(fileIndex) =>
@@ -813,19 +811,9 @@ function ChangeSetSnapshot(props: ChangeSetFileLaneProps): JSX.Element {
                       linePins={pins}
                       bayRenderModes={modes.bayRenderModes}
                       renderMode={modes.renderMode()}
-                      globalSelectedHunk={() =>
-                        props.hunkDisplay()?.globalSelectedHunk ?? null
+                      fileSelectedHunk={() =>
+                        props.hunkDisplay.fileSelectedHunk(fileIndex())
                       }
-                      fileSelectedHunk={() => {
-                        const display = props.hunkDisplay();
-                        if (display === null) {
-                          return null;
-                        }
-                        return expect(
-                          display.fileSelectedHunks.get(fileIndex()),
-                          `Missing hunk position for file ${fileIndex()}.`,
-                        );
-                      }}
                       onExpandedChange={(expanded) =>
                         props.setState(
                           "fileExpansion",

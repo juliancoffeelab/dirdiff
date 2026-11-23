@@ -172,10 +172,6 @@ export type HunkPosition = {
 };
 
 type HunkCounterProps = {
-  globalSelectedHunk: Accessor<{
-    position: HunkPosition;
-    hasMore: boolean;
-  } | null>;
   fileSelectedHunk: Accessor<HunkPosition | null>;
 };
 
@@ -253,7 +249,6 @@ export function FileCard(props: FileCardProps): JSX.Element {
           <HuskFile
             file_state={file_state}
             explicitlyCollapsed={props.explicitlyCollapsed}
-            globalSelectedHunk={props.globalSelectedHunk}
             fileSelectedHunk={props.fileSelectedHunk}
           />
         )}
@@ -282,7 +277,6 @@ export function FileCard(props: FileCardProps): JSX.Element {
             bayRenderModes={props.bayRenderModes}
             renderMode={props.renderMode}
             hunkCount={hunkCount}
-            globalSelectedHunk={props.globalSelectedHunk}
             fileSelectedHunk={props.fileSelectedHunk}
             card={() => card}
             onExpandedChange={props.onExpandedChange}
@@ -297,7 +291,6 @@ export function FileCard(props: FileCardProps): JSX.Element {
           <LazyFileView
             file_state={file_state}
             expanded={props.expanded}
-            globalSelectedHunk={props.globalSelectedHunk}
             fileSelectedHunk={props.fileSelectedHunk}
             onLoad={props.onLoad}
             onRetry={props.onRetry}
@@ -374,7 +367,6 @@ function HuskFile(
     <HuskFileHeader
       file_state={props.file_state}
       explicitlyCollapsed={props.explicitlyCollapsed}
-      globalSelectedHunk={props.globalSelectedHunk}
       fileSelectedHunk={props.fileSelectedHunk}
     />
   );
@@ -416,10 +408,7 @@ function HuskFileHeader(
           <span class="file-card-status">
             {props.file_state.activity === "fetching" ? "loading" : "queued"}
           </span>
-          <HunkCounterBadges
-            globalSelectedHunk={props.globalSelectedHunk}
-            fileSelectedHunk={props.fileSelectedHunk}
-          />
+          <HunkCounterBadges fileSelectedHunk={props.fileSelectedHunk} />
         </span>
       </span>
       <LoaderCircle
@@ -435,34 +424,19 @@ function HuskFileHeader(
 
 function HunkCounterBadges(props: HunkCounterProps): JSX.Element {
   return (
-    <>
-      <span
-        class="file-card-hunks"
-        hidden={props.globalSelectedHunk() === null}
-      >
-        <Show when={props.globalSelectedHunk()}>
-          {(global) => (
-            <>
-              {global().position.current ?? "—"}/{global().position.total}
-              {global().hasMore ? "+" : ""} hunks
-            </>
-          )}
-        </Show>
-      </span>
-      <span
-        class="file-card-file-hunks"
-        hidden={props.fileSelectedHunk() === null}
-      >
-        <Show when={props.fileSelectedHunk()}>
-          {(local) => (
-            <>
-              {local().current === null ? "" : `${local().current}/`}
-              {local().total} in file
-            </>
-          )}
-        </Show>
-      </span>
-    </>
+    <span
+      class="file-card-file-hunks"
+      hidden={props.fileSelectedHunk() === null}
+    >
+      <Show when={props.fileSelectedHunk()}>
+        {(local) => (
+          <>
+            {local().current === null ? "" : `${local().current}/`}
+            {local().total} in file
+          </>
+        )}
+      </Show>
+    </span>
   );
 }
 
@@ -503,7 +477,6 @@ function FullFile(
           props.expanded && !props.admitted && props.hunkCount() > 0
         }
         hunkCount={props.hunkCount}
-        globalSelectedHunk={props.globalSelectedHunk}
         fileSelectedHunk={props.fileSelectedHunk}
         onExpandedChange={props.onExpandedChange}
       />
@@ -738,10 +711,7 @@ function FullFileHeader(
               ? props.file_state.backend_data.file_kind.status
               : "untracked"}
           </span>
-          <HunkCounterBadges
-            globalSelectedHunk={props.globalSelectedHunk}
-            fileSelectedHunk={props.fileSelectedHunk}
-          />
+          <HunkCounterBadges fileSelectedHunk={props.fileSelectedHunk} />
         </span>
       </span>
       <FileStatistics summary={props.file_state.backend_data.summary} />
@@ -766,7 +736,6 @@ function LazyFileView(
     <>
       <LazyFileHeader
         file_state={props.file_state}
-        globalSelectedHunk={props.globalSelectedHunk}
         fileSelectedHunk={props.fileSelectedHunk}
       />
       <Show when={!props.expanded}>
@@ -849,10 +818,7 @@ function LazyFileHeader(
               ? "failed"
               : props.file_state.file.info.lazy}
           </span>
-          <HunkCounterBadges
-            globalSelectedHunk={props.globalSelectedHunk}
-            fileSelectedHunk={props.fileSelectedHunk}
-          />
+          <HunkCounterBadges fileSelectedHunk={props.fileSelectedHunk} />
         </span>
       </span>
       <Show

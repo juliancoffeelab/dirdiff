@@ -38,6 +38,11 @@ in [`navigation.md`](navigation.md).
   wholesale, not merged like a Solid store write) plus a payload slot that is
   always written before the view settles to `success`. The lane is the sole
   writer. Do not copy backend data into another reactive store.
+- A File's state is read by manifest index, one File at a time. There is no
+  reactive whole-manifest state array: anything derived from every File
+  (FileTree statistics, directory reachability, the failure count) is built
+  from per-File or per-directory memos, so one File's transition never reruns
+  work for the others.
 - Every successful file response is checked against its manifest entry's
   canonical name. Lazy-info must describe exactly the manifest entries marked
   lazy, once each, with a non-null lazy reason.

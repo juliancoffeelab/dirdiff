@@ -1477,10 +1477,8 @@ h1 {
 .file-list {
   position: relative;
   z-index: 1;
-  display: grid;
   grid-column: 2;
   min-width: 0;
-  gap: 14px;
 }
 
 /* The open review view covers the change set while the code keeps its layout
@@ -2980,8 +2978,11 @@ h1 {
   color: #6f2c83;
 }
 
+/* A flex column, not a grid: grid track sizing measures every card again
+   whenever one card's height changes, which each File's load does. */
 .directory-groups {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 14px;
 }
 
@@ -3197,20 +3198,14 @@ h1 {
   line-height: 1.2;
 }
 
-.file-card-hunks,
 .file-card-file-hunks {
   border: 1px solid #ded8cc;
-  background: #f4f1ea;
-  color: #4b4841;
+  background: #faf8f3;
+  color: #68645c;
   padding: 2px 6px;
   font-size: 12px;
   font-weight: 700;
   line-height: 1.2;
-}
-
-.file-card-file-hunks {
-  background: #faf8f3;
-  color: #68645c;
 }
 
 .file-stats {
@@ -4402,9 +4397,24 @@ h1 {
 }
 
 .debug-hud {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  align-items: baseline;
+  column-gap: 18px;
   font-size: 12px;
+}
+
+/* A wrapped Hunks metric starts at this row's left edge, under Nodes. */
+.debug-hud-counts {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  column-gap: 18px;
+}
+
+/* Room for three digits, so FPS changes do not shift the counts. */
+.debug-hud > .debug-metric .debug-metric-value {
+  min-width: 3ch;
+  font-variant-numeric: tabular-nums;
 }
 
 .hint-hud {

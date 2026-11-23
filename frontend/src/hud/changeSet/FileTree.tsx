@@ -30,35 +30,37 @@ type TreeLineStats = {
   moved: number | null;
 };
 
+// Call once under the mounted snapshot. Each directory's memo reads only its
+// own children, so a File's transition reruns its ancestors rather than the
+// whole manifest.
 export function calculateDirectoryExpansion(
   nodes: readonly ManifestNode[],
   stateForFile: (file: ManifestFile) => FileState,
-  fileExpansion: Readonly<Record<string, boolean | undefined>>,
-): ReadonlyMap<string, boolean> {
-  const result = new Map<string, boolean>();
+  fileExpansion: Accessor<Readonly<Record<string, boolean | undefined>>>,
+): ReadonlyMap<string, Accessor<boolean>> {
+  const result = new Map<string, Accessor<boolean>>();
 
-  function visit(children: readonly ManifestNode[]): boolean {
-    let hasReachableFile = false;
-    for (const child of children) {
-      let childIsReachable: boolean;
+  function visit(children: readonly ManifestNode[]): Accessor<boolean>[] {
+    return children.map((child) => {
       if (child.type === "file") {
-        const explicit = fileExpansion[manifestEntryKey(child.entry)];
-        if (explicit !== undefined) {
-          childIsReachable = explicit;
-        } else {
+        return () => {
+          const explicit = fileExpansion()[manifestEntryKey(child.entry)];
+          if (explicit !== undefined) {
+            return explicit;
+          }
           const state = stateForFile(child);
-          childIsReachable =
+          return (
             state.state === "husk" ||
             state.state === "lazy" ||
-            state.backend_data.default_expanded;
-        }
-      } else {
-        childIsReachable = visit(child.entries);
-        result.set(child.path, childIsReachable);
+            state.backend_data.default_expanded
+          );
+        };
       }
-      hasReachableFile = childIsReachable || hasReachableFile;
-    }
-    return hasReachableFile;
+      const entries = visit(child.entries);
+      const reachable = createMemo(() => entries.some((entry) => entry()));
+      result.set(child.path, reachable);
+      return reachable;
+    });
   }
 
   visit(nodes);
@@ -67,11 +69,11 @@ export function calculateDirectoryExpansion(
 
 type FileTreeProps = {
   tree: readonly ManifestNode[];
-  states: Accessor<readonly FileState[]>;
+  stateForFile: (fileIndex: number) => FileState;
   open: boolean;
   view: DiffViewMode;
   selectedFileIndex: Accessor<number | null>;
-  directoryExpansion: Accessor<ReadonlyMap<string, boolean>>;
+  directoryExpansion: ReadonlyMap<string, Accessor<boolean>>;
   fileExpansion: Accessor<Readonly<Record<string, boolean | undefined>>>;
   renderMode: (fileIndex: number) => BayRenderMode | null;
   onOpenChange: (open: boolean) => void;
@@ -104,13 +106,43 @@ export function FileTree(props: FileTreeProps): JSX.Element {
         toast.showError("File navigation failed", error),
       );
   }
-  const stateForFile = (file: ManifestFile): FileState => {
-    const index = indexForFile(file);
-    return expect(
-      props.states()[index],
-      `FileTree is missing state for ${fileDisplayName(file.entry)}.`,
-    );
-  };
+  const stateForFile = (file: ManifestFile): FileState =>
+    props.stateForFile(indexForFile(file));
+
+  // Each directory sums its own children, so one File's statistics rerun its
+  // ancestors rather than every File beneath each of them. The directory memos
+  // are owned by this one and exist only while the tree is open: closing it
+  // disposes them, so a closed tree subscribes to no File state.
+  const openStatistics = createMemo(() => {
+    if (!props.open) {
+      return null;
+    }
+    const directories = new Map<string, Accessor<TreeLineStats>>();
+    function statisticsOf(
+      nodes: readonly ManifestNode[],
+    ): Accessor<TreeLineStats> {
+      const parts = nodes.map((node) => {
+        if (node.type === "file") {
+          return () => treeStatistics(stateForFile(node));
+        }
+        const sum = statisticsOf(node.entries);
+        directories.set(node.path, sum);
+        return sum;
+      });
+      return createMemo(
+        () => sumTreeStatistics(parts.map((part) => part())),
+        undefined,
+        {
+          equals: (a, b) =>
+            a.added === b.added &&
+            a.modified === b.modified &&
+            a.removed === b.removed &&
+            a.moved === b.moved,
+        },
+      );
+    }
+    return { total: statisticsOf(props.tree), directories };
+  });
 
   const ancestorPathsByFileIndex = new Map<number, readonly string[]>();
 
@@ -132,20 +164,22 @@ export function FileTree(props: FileTreeProps): JSX.Element {
     directory: ManifestDirectory;
     depth: number;
   }): JSX.Element {
-    const expanded = () => {
-      const current = props.directoryExpansion().get(rowProps.directory.path);
-      return expect(
-        current,
-        `FileTree is missing reachability for ${rowProps.directory.path}.`,
-      );
-    };
+    const expanded = expect(
+      props.directoryExpansion.get(rowProps.directory.path),
+      `FileTree is missing reachability for ${rowProps.directory.path}.`,
+    );
     const directoryFiles = manifestFilesInOrder(rowProps.directory.entries);
     const firstFile = expect(
       directoryFiles[0],
       `FileTree directory ${rowProps.directory.path} contains no files.`,
     );
-    const statistics = createMemo(() =>
-      sumTreeStatistics(directoryFiles.map(stateForFile)),
+    // Rows mount only while the tree is open, so the graph exists here.
+    const statistics = expect(
+      expect(
+        openStatistics(),
+        "FileTree rows require open-tree statistics.",
+      ).directories.get(rowProps.directory.path),
+      `FileTree is missing statistics for ${rowProps.directory.path}.`,
     );
     return (
       <section class="file-tree-group">
@@ -343,13 +377,12 @@ export function FileTree(props: FileTreeProps): JSX.Element {
         ancestorPathsByFileIndex.get(fileIndex),
         "FileTree is missing the selected manifest file.",
       );
-      const expansion = props.directoryExpansion();
       for (const path of ancestorPaths) {
         const expanded = expect(
-          expansion.get(path),
+          props.directoryExpansion.get(path),
           `FileTree is missing reachability for ${path}.`,
         );
-        if (!expanded) {
+        if (!expanded()) {
           return false;
         }
       }
@@ -423,8 +456,8 @@ export function FileTree(props: FileTreeProps): JSX.Element {
             ▦
           </span>
           <span class="file-tree-label">Files</span>
-          <Show when={props.open}>
-            <TreeStatistics stats={sumTreeStatistics(props.states())} />
+          <Show when={openStatistics()} keyed>
+            {(graph) => <TreeStatistics stats={graph.total()} />}
           </Show>
           <kbd>t</kbd>
         </button>
@@ -472,8 +505,7 @@ function treeStatistics(state: FileState): TreeLineStats {
   return { added: null, modified: null, removed: null, moved: null };
 }
 
-function sumTreeStatistics(states: readonly FileState[]): TreeLineStats {
-  const stats = states.map(treeStatistics);
+function sumTreeStatistics(stats: readonly TreeLineStats[]): TreeLineStats {
   const sum = (values: (number | null)[]): number | null => {
     let total = 0;
     for (const value of values) {
