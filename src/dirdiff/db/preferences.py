@@ -103,15 +103,15 @@ class PreferencesStore:
                 .values(
                     user_profile_id=user_profile_id,
                     aggressive_folds=True,
-                    git_algorithm="myers",
-                    git_ignore_space_change=False,
+                    git_algorithm="histogram",
+                    git_ignore_space_change=True,
                     git_word_diff=False,
-                    git_word_boundary="default",
+                    git_word_boundary="language",
                     git_word_diff_regex=None,
                     difftastic_ignore_comments=False,
                     gumtree_matcher="gumtree-simple",
-                    git_color_moved="no",
-                    git_color_moved_ws="no",
+                    git_color_moved="zebra",
+                    git_color_moved_ws="ignore-all-space",
                 )
                 .on_conflict_do_update(
                     index_elements=[UserPreferences.user_profile_id],

@@ -1641,12 +1641,12 @@ async function requestPreferences(
       raw === null
         ? {
             aggressive_folds: true,
-            git_algorithm: "myers" as const,
-            git_color_moved: "no" as const,
-            git_color_moved_ws: "no" as const,
-            git_ignore_space_change: false,
+            git_algorithm: "histogram" as const,
+            git_color_moved: "zebra" as const,
+            git_color_moved_ws: "ignore-all-space" as const,
+            git_ignore_space_change: true,
             git_word_diff: false,
-            git_word_boundary: "default" as const,
+            git_word_boundary: "language" as const,
             git_word_diff_regex: null,
             difftastic_ignore_comments: false,
             gumtree_matcher: "gumtree-simple" as const,

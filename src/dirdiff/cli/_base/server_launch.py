@@ -57,7 +57,7 @@ def build_url(port: int, config: RuntimeConfig) -> str:
 
     query = {
         "tab": config.tab,
-        "engine": "tokendiff",
+        "engine": "git",
         "view": "inline",
     }
 

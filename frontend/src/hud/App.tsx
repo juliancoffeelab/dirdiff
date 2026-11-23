@@ -76,7 +76,7 @@ function initialEngine(search: URLSearchParams): DiffEngine {
   const engine = search.get("engine");
   if (engine === null) {
     assert(search.size === 0, "A nonempty workspace URL requires engine.");
-    return "tokendiff";
+    return "git";
   }
   return DiffEngineSchema.parse(engine);
 }
