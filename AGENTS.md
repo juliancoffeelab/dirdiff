@@ -68,8 +68,9 @@ live in skills under `.agents/skills/`.
 
 - Read the relevant document under `spec/` before changing that subsystem.
   Specs describe the code as it is and hold only what the code cannot show:
-  invariants, ownership, lifetimes, ordering, and the reason for a choice. Code
-  and specs change together; when they disagree, investigate the disagreement.
+  invariants, ownership, lifetimes, ordering, and the reason for a choice. A
+  spec changes only when an invariant does, and each addition needs the user's
+  approval first. When code and spec disagree, investigate the disagreement.
   - [`rooms.md`](spec/rooms.md): Room correspondence, change sources, Snapshot
     capture, equality and publication.
   - [`formats.md`](spec/formats.md): composition of Files into frames and bays,
@@ -84,11 +85,12 @@ live in skills under `.agents/skills/`.
     FileTree and line pins.
   - [`release.md`](spec/release.md): installation modes, the wheel and the
     release server.
+  - [`structure.md`](spec/structure.md): structural engines and the Structure
+    view.
 - A change to the captured Snapshot directory (layout, side names, byte
   meaning, path interpretation, the capture manifest) updates
-  `.agents/skills/review-patch/references/snapshot_structure.md` and the
-  `round-review` and `babysit-patch` skills in the same change; agents read
-  that directory directly.
+  `.agents/skills/board-review/references/snapshot_structure.md` in the same
+  change; agents read that directory directly.
 - `selectHunk()` has a fixed set of direct callers, enforced by lint. Initial
   hunk selection belongs to the mounted snapshot. FileTree name navigation
   selects hunks; line-pin navigation does not.
@@ -197,46 +199,8 @@ Names that commonly expose bad patterns require architectural scrutiny:
   change. Architectural cleanup is not a redesign.
 - Use the user's running hot-reload dirdiff/Vite session; start another server
   only when asked.
-- A user-visible change is verified in the browser with screenshots and direct
-  interaction. Type checks, DOM structure and computed measurements do not
-  prove a visual change.
 - Generated frontend bundles are built (`bun run --cwd frontend build`) and
   committed only on request.
-
-## Tests and checks
-
-- Pick checks that can verify the requested change, and run `make format`
-  after code changes. Ordinary verification is `make tscheck` and
-  `make eslint` for the frontend, `make mypy`, `make ruff` and `make pyflake`
-  for the backend.
-- Run Python tests with `make pytest`, the fast subset. A bare
-  `uv run pytest` also runs the real-git integration tests; those and
-  `make pytest-slow` take tens of minutes. `make fullcheck` runs everything
-  and is for when the user asks.
-- Test behavior and expectations change only with the user's explicit approval.
-  A test broken by a change to an interface it uses (an import, a mock's shape,
-  a signature) is updated to the new interface, with what it checks left intact.
-- A permanent test is added only when its value exceeds its total cost:
-  runtime, maintenance, brittleness and duplication. A missing test alone is
-  not a reason to add one. A test that is added goes after edge cases and
-  plausible bugs, not the happy path.
-- A test shows its inputs, the call and the expectation in its own body.
-  Shared test infrastructure lives in `tests/helpers.py`; adding to it needs
-  the user's agreement.
-- Monkey-patching and internal state manipulation are for investigation.
-  Final confirmation exercises the real implementation and user-visible
-  behavior, and permanent Python tests use no patching.
-- Scratch checks go in `tests/e2e_temp`, which must remain.
-
-## Review and completion
-
-- Report completion only after reading the actual diff and verifying the
-  requested outcome. Formatting, type checks and `git diff --check` are
-  mechanical checks, not a review: look at the affected implementation, its
-  callers, lifecycle, cancellation, errors and user-visible behavior in
-  proportion to the change.
-- As you work, keep what a reviewer will need: the user's messages verbatim,
-  your test plan, what you actually ran, and screenshots of visible changes.
 
 ## Project commands and environment
 

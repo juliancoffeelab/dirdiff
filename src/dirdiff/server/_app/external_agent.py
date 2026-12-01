@@ -165,7 +165,7 @@ class AgentOnboardResponse(ApiModel):
     dirdiff_url: str = Field(min_length=1)
     project_id: int | None = Field(default=None, ge=1)
     tab: AgentReviewTab
-    skill_paths: list[str] = Field(min_length=3, max_length=3)
+    skill_paths: list[str] = Field(min_length=5, max_length=5)
     next_step: str = Field(min_length=1)
 
 
@@ -480,7 +480,13 @@ class ExternalAgentRoutes:
         resolved_skills_root = agent_skills_root.resolve(strict=True)
         skill_paths = tuple(
             (resolved_skills_root / name / "SKILL.md").resolve(strict=True)
-            for name in ("review-patch", "round-review", "babysit-patch")
+            for name in (
+                "board-review",
+                "board-respond",
+                "board-watch",
+                "board-round",
+                "board-babysit",
+            )
         )
         assert all(path.is_file() for path in skill_paths), (
             "agent skill entry must be a regular file"
@@ -869,10 +875,12 @@ class ExternalAgentRoutes:
                     "Run: dirdiff agent init --session PATH --onboard-url "
                     f"'{request.url}' --name NAME --role author|reviewer "
                     "--model MODEL --harness HARNESS\n"
-                    "Then read the skill in skill_paths for your role: "
-                    "review-patch to review, round-review to answer a human "
-                    "reviewer's Threads as author, babysit-patch to coordinate "
-                    "an agent reviewer as author.\n"
+                    "Then read the skill in skill_paths for your job: "
+                    "board-review to post findings, board-watch to review "
+                    "until the review is over, board-respond to answer "
+                    "findings as author, board-round for one round of "
+                    "answers, board-babysit to answer until an agent "
+                    "reviewer has no objections.\n"
                     "The `dirdiff agent` CLI is the supported way to use this "
                     "API; do not learn the API from openapi.json."
                 ),

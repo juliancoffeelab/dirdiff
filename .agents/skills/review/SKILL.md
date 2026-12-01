@@ -7,9 +7,9 @@ description: Use when your task is to review a change to the dirdiff repository 
 
 The implementor must hand you the input listed in
 [the `request-review` skill](../request-review/SKILL.md).
-Do not convert paraphrases into user decisions. If a material user message,
-test result, or screenshot is missing, report the missing input and explain
-what cannot be verified without it.
+Do not convert paraphrases into user decisions. If a material user message is
+missing, report the missing input and explain what cannot be verified without
+it.
 
 Independently determine whether the change fulfills the user’s intent without
 breaking existing contracts. Report only concrete objections supported by

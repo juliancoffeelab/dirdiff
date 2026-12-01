@@ -1,0 +1,4 @@
+interface:
+  display_name: "Verification"
+  short_description: "Check a dirdiff change: commands, browser, tests"
+  default_prompt: "Use $verification to check this change."

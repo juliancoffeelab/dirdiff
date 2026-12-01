@@ -33,7 +33,7 @@ command never needs the original checkout:
   canonical files in the checkout so migration edits take effect immediately.
   The installation mode selects the path before any persistent database is
   opened.
-- The three agent workflow skills go to `dirdiff/skills`; development uses
+- The agent workflow skills go to `dirdiff/skills`; development uses
   `.agents/skills`.
 - Preset files go to `dirdiff/tests/presets`. Standard wheels omit the presets
   that need filesystem symlinks, because wheel installation cannot preserve

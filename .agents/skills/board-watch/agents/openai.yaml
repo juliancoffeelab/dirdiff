@@ -1,0 +1,4 @@
+interface:
+  display_name: "Board Watch"
+  short_description: "Review on a dirdiff board until the review is over"
+  default_prompt: "Use $board-watch to review this patch on the dirdiff board until it is done."

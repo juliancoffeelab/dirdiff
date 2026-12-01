@@ -1,0 +1,4 @@
+interface:
+  display_name: "Board Respond"
+  short_description: "Answer findings on a dirdiff board"
+  default_prompt: "Use $board-respond to answer the findings on the dirdiff board."

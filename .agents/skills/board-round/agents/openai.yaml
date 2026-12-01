@@ -1,0 +1,4 @@
+interface:
+  display_name: "Board Round"
+  short_description: "Answer the user's review of a patch through dirdiff"
+  default_prompt: "Use $board-round to answer my review of this patch through dirdiff."

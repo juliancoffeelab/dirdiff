@@ -1,0 +1,4 @@
+interface:
+  display_name: "Board Babysit"
+  short_description: "Coordinate patch authoring through dirdiff"
+  default_prompt: "Use $board-babysit to coordinate this patch through dirdiff."

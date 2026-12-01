@@ -68,9 +68,11 @@ packages = ["src/dirdiff"]
 [tool.hatch.build.targets.wheel.force-include]
 "alembic.ini" = "dirdiff/db/alembic.ini"
 "alembic" = "dirdiff/db/alembic"
-".agents/skills/review-patch" = "dirdiff/skills/review-patch"
-".agents/skills/round-review" = "dirdiff/skills/round-review"
-".agents/skills/babysit-patch" = "dirdiff/skills/babysit-patch"
+".agents/skills/board-review" = "dirdiff/skills/board-review"
+".agents/skills/board-respond" = "dirdiff/skills/board-respond"
+".agents/skills/board-watch" = "dirdiff/skills/board-watch"
+".agents/skills/board-round" = "dirdiff/skills/board-round"
+".agents/skills/board-babysit" = "dirdiff/skills/board-babysit"
 
 [tool.hatch.build.targets.wheel.hooks.custom]
 

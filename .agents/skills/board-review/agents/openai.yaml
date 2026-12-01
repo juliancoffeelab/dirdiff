@@ -1,0 +1,4 @@
+interface:
+  display_name: "Board Review"
+  short_description: "Post findings on a dirdiff board"
+  default_prompt: "Use $board-review to review this patch on the dirdiff board."
