@@ -39,6 +39,7 @@ from dirdiff.db.room import (
     SnapshotRecord,
     SnapshotRegularFileSideRecord,
     SnapshotSymlinkFileSideRecord,
+    StoredTreeRecord,
     ThreadDeletedAction,
     ThreadStateAction,
 )
@@ -77,6 +78,7 @@ __all__ = [
     "SnapshotRecord",
     "SnapshotRegularFileSideRecord",
     "SnapshotSymlinkFileSideRecord",
+    "StoredTreeRecord",
     "TableBase",
     "ThreadDeletedAction",
     "ThreadStateAction",

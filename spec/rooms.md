@@ -103,15 +103,24 @@ keep marked and Mark-less Room identities distinct despite nullable uniqueness.
   metadata, writes machine-generated diagnostic content, and persists the exact
   error. Sibling Files stay available. Unexpected programming failures abort
   capture.
-- Snapshot equality covers: left/right path presence; entry kind and executable
+- Snapshot equality covers: each side's opaque full-tree identity (what the
+  source needs beyond the captured Files to determine that side's complete
+  tree, see Stored trees); left/right path presence; entry kind and executable
   bit per present side; each side's opaque source content identity (data and
   link facts); VCS tracking and change classification; the lazy override and the
   complete source policy text supplying it. It excludes source order, labels,
   aggregate counts, directory-tree output, and renderer output. Canonical path
   sorting defines the hash input only.
+- The hash input starts with a versioned domain. It moves forward whenever the
+  equality facts change or what a stored Snapshot must contain changes (its
+  stored tree included): an equal Snapshot is reused as stored, so without the
+  move a capture after the change would keep a Snapshot the code no longer
+  accepts. Old Snapshots stay readable as they are and are never rewritten; a
+  new capture gets a new Snapshot.
 - Sources namespace their side identities so incompatible materialization rules
-  cannot silently identify equal data; Room hashes them without treating them as
-  storage addresses.
+  cannot silently identify equal data. Room treats one full-tree identity, the
+  stored side's, as a storage address (Stored trees); the others it only
+  hashes.
 - A source may establish content identity without loading bytes, so an
   already-captured successful Snapshot stays independent of source availability.
   If acquisition finds a side unavailable and changes an identity, equality is
@@ -135,6 +144,50 @@ relation retains the exact preset metadata input that participated in identity
 without adding it to Room File metadata. A symbolic-link side is identified by
 its link row, never by a filesystem probe.
 
+## Stored trees
+
+- A Snapshot stores one complete tree as captured state: the side the source
+  reads apart from the captured Files (a commit, or the index when it is read
+  as its own tree; the left one when both sides qualify). The other side is not
+  stored; Room rebuilds it as the stored tree with the Snapshot's captured
+  Files laid over it, in either direction: every path a File has on the stored
+  side is removed, directories that removal empties go too, and every
+  other-side File is written. A preset's left tree is its left Files and every
+  file identical in a directory case's `old/` and `new/`.
+- The tree store is shared by every Snapshot of every Room. A tree is
+  addressed by its source's full-tree identity, which determines its content,
+  so capture writes it only when that address is absent: into staging, then
+  one rename, and a concurrent capture that stored it first keeps its tree.
+  Stored trees are never changed or removed.
+- A Snapshot records exactly one of: its stored tree (side and address), or
+  the reason no tree could be stored, such as the worktree compared with
+  itself, which has no tree the source reads. A tree that cannot be stored
+  never fails capture: a source raises `DirdiffError` for every failure to
+  write it, Git's and the file system's included. Two paths that name one
+  entry on the file system the tree is written to (paths differing only in
+  case on a case-insensitive one, or a file where another path needs a
+  directory) are such a failure, naming both paths; neither is stored over the
+  other. A Snapshot captured before trees were stored records neither and has
+  no trees.
+- Room answers a Snapshot's stored tree or its recorded reason, and raises for
+  an unknown Snapshot and for one that records neither: a request can name a
+  Snapshot captured before the upgrade, so that is a refused request, not a
+  value of the Snapshot.
+- Rebuilding reads only the tree store and the Snapshot's captured Files,
+  never a source. It raises for a File with a capture error that has an
+  other-side File (the record does not say which side failed), when the stored
+  tree lacks a path a File has on its side, and, as capture does, when two
+  paths of the rebuilt side name one entry on this file system; the paths the
+  stored tree left in place count under their spelling there. Capture and
+  rebuild apply that one check. A missing stored tree is a broken store and
+  asserts.
+- Limits of a rebuilt side, accepted: the Snapshot stores neither the
+  executable bit (rebuilt Files are never executable) nor the
+  repository-reference kind (a rebuilt repository reference is a file holding
+  its id, and a stored tree holds none, so a modified or deleted one makes the
+  rebuild raise), and its LFS sides hold the payload where a commit tree holds
+  the pointer.
+
 ## Publication
 
 - A link side has private `left-link.json`/`right-link.json` and, after
@@ -147,6 +200,8 @@ its link row, never by a filesystem probe.
   committed rows referencing a complete immutable directory. If derivation or
   publication fails after the rename, the directory is moved back to staging
   and removed.
+- Before publication, a new Snapshot's stored tree is written to the tree
+  store if its key is not there yet (Stored trees).
 - Thread placement derivation reads the new Snapshot's captured bytes, so it
   runs after the rename and before the transaction; placements are committed
   with the Snapshot. A genuinely new Snapshot derives only the placements it is

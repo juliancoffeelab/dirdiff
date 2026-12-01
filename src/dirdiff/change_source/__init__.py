@@ -13,6 +13,7 @@ from dirdiff.change_source.base import (
     RefChoices,
     WorkspaceChanges,
     display_name_for_repo_paths,
+    write_tree_files,
 )
 from dirdiff.change_source.git import (
     GitChangeSource,
@@ -68,4 +69,5 @@ __all__ = [
     "prepare_pull_request",
     "preset_catalogs",
     "ref_choices",
+    "write_tree_files",
 ]

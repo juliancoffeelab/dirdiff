@@ -107,7 +107,19 @@ name is the catalog id. Creating a catalog is creating that directory and that
 one line. A catalog with additional inspection commands also has a
 `preset.Makefile`. `/api/presets` lists the catalogs from their metadata.
 
-The case directory must contain:
+A case is a pair or a directory case, never both.
+
+A directory case holds two directories, `old/` and `new/`, for a change one
+file cannot show, such as a call into an unchanged file. Each side holds at
+least one regular file, subdirectories allowed; symbolic links and a
+`preset.toml` beside the two directories are errors. A File's path is
+`<group>/<case>/<path inside the side>` on both sides. Files whose bytes or
+executable bit differ, or that exist on one side only, are the change; at least
+one must. Identical files are context: in the trees a structural engine reads,
+absent from the change set. A directory case has no `Makefile` and no golden
+snapshot.
+
+A pair case directory must contain:
 
 - exactly one `old.*` file;
 - exactly one `new.*` file with the same extension;

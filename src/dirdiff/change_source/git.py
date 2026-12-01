@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import posixpath
 import re
 import shlex
 import stat
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Literal, override
@@ -31,6 +32,7 @@ from dirdiff.change_source.base import (
     WorkspaceStorageProtocol,
     display_name_for_repo_paths,
     git_executable,
+    write_tree_files,
 )
 from dirdiff.engines import DirdiffError
 from dirdiff.util import Err, Ok, Result, maybe
@@ -1341,6 +1343,11 @@ class GitChangeSource(ChangeSourceProtocol):
         self._show_untracked = show_untracked
         self._max_link_target_bytes = max_link_target_bytes
         self._files: SourceFiles | None = None
+        # The index's stage listing, read once by `full_tree_identities` when
+        # the index is read as a tree and reused by `write_tree`, so the
+        # identity and the written tree are one observation. Lives as long as
+        # this source.
+        self._index_listing: bytes | None = None
 
     # No LFS download or filter runs; supported pointers expand from the local
     # LFS store, whose content-addressed objects are trusted for identity.
@@ -1365,3 +1372,144 @@ class GitChangeSource(ChangeSourceProtocol):
     def load(self, files: Sequence[FileChange]) -> Sequence[LoadedFile]:
         assert self._files is not None, "changes() must precede load()"
         return self._files.load(files)
+
+    def _tree_role(
+        self, slot: Literal["left", "right"]
+    ) -> Literal["commit", "index", "overlay"]:
+        """How one side's complete tree is obtained.
+
+        "commit": read from the prepared commit (or empty-tree) id. "index":
+        read from the index's stage listing, which happens only when the other
+        side is the index or the worktree, so no commit can serve as the base.
+        "overlay": the other side's tree with the captured Files laid over it,
+        for the worktree and for the index compared with a commit.
+        """
+        side, other = (
+            (self._left, self._right)
+            if slot == "left"
+            else (self._right, self._left)
+        )
+        if side not in {"index", "worktree"}:
+            return "commit"
+        if side == "index" and other in {"index", "worktree"}:
+            return "index"
+        return "overlay"
+
+    @override
+    def full_tree_identities(self) -> tuple[bytes, bytes]:
+        assert self._files is not None, "changes() must precede trees"
+        identities: list[bytes] = []
+        sides: tuple[tuple[Literal["left", "right"], SideName], ...] = (
+            ("left", self._left),
+            ("right", self._right),
+        )
+        for slot, side in sides:
+            role = self._tree_role(slot)
+            if role == "commit":
+                tree_id = self._workspace._run_git_text(
+                    ["rev-parse", "--verify", f"{side}^{{tree}}"]
+                ).stdout.strip()
+                identities.append(b"git-tree-v1\0" + tree_id.encode())
+            elif role == "index":
+                if self._index_listing is None:
+                    self._index_listing = self._workspace._run_git(
+                        ["ls-files", "--stage", "-z"]
+                    ).stdout
+                identities.append(
+                    b"git-index-v1\0"
+                    + hashlib.sha256(self._index_listing).digest()
+                )
+            else:
+                # Determined by the other side's tree and the captured Files,
+                # both of which Snapshot equality already covers.
+                identities.append(b"git-overlay-v1")
+        return identities[0], identities[1]
+
+    @override
+    def tree_side(self) -> Literal["left", "right"]:
+        if self._tree_role("left") != "overlay":
+            return "left"
+        if self._tree_role("right") != "overlay":
+            return "right"
+        raise DirdiffError("Neither side has a tree Git can read.")
+
+    @override
+    def write_tree(self, directory: Path) -> None:
+        slot = self.tree_side()
+        # (mode, object id, path) of every entry in the tree.
+        entries: list[tuple[bytes, bytes, bytes]] = []
+        if self._tree_role(slot) == "commit":
+            side = self._left if slot == "left" else self._right
+            try:
+                listing = self._workspace._run_git(
+                    ["ls-tree", "-r", "-z", "--full-tree", side]
+                ).stdout
+            except subprocess.CalledProcessError as error:
+                raise DirdiffError(
+                    f"Git could not list {side}: "
+                    f"{os.fsdecode(error.stderr).strip()}"
+                ) from error
+            for record in listing.split(b"\0"):
+                if record == b"":
+                    continue
+                meta, path = record.split(b"\t", 1)
+                mode, _object_type, object_id = meta.split(b" ")
+                entries.append((mode, object_id, path))
+        else:
+            assert self._index_listing is not None, (
+                "full_tree_identities() must precede write_tree()"
+            )
+            for record in self._index_listing.split(b"\0"):
+                if record == b"":
+                    continue
+                meta, path = record.split(b"\t", 1)
+                mode, object_id, stage = meta.split(b" ")
+                if stage != b"0":
+                    raise DirdiffError("The index has unmerged entries.")
+                entries.append((mode, object_id, path))
+        # A repository reference has no blob here, so it is not written.
+        blobs = [entry for entry in entries if entry[0] != b"160000"]
+        try:
+            batch = subprocess.run(
+                [git_executable(), "cat-file", "--batch"],
+                cwd=self._workspace.repo_root,
+                check=True,
+                capture_output=True,
+                input=b"".join(object_id + b"\n" for _, object_id, _ in blobs),
+            ).stdout
+        except subprocess.CalledProcessError as error:
+            raise DirdiffError(
+                "Git could not read the tree's blobs: "
+                f"{os.fsdecode(error.stderr).strip()}"
+            ) from error
+
+        def files() -> Iterator[
+            tuple[PurePosixPath, Literal["file", "executable", "link"], bytes]
+        ]:
+            offset = 0
+            for mode, object_id, path in blobs:
+                header_end = batch.index(b"\n", offset)
+                header = batch[offset:header_end].split(b" ")
+                if header[:2] != [object_id, b"blob"]:
+                    raise DirdiffError(
+                        f"Git could not read {os.fsdecode(path)}: "
+                        f"{b' '.join(header).decode()}"
+                    )
+                size = int(header[2])
+                content = batch[header_end + 1 : header_end + 1 + size]
+                offset = header_end + 1 + size + 1
+                match mode:
+                    case b"120000":
+                        kind: Literal["file", "executable", "link"] = "link"
+                    case b"100755":
+                        kind = "executable"
+                    case b"100644":
+                        kind = "file"
+                    case _:
+                        raise DirdiffError(
+                            f"Git tree entry {os.fsdecode(path)} has mode "
+                            f"{mode.decode()}."
+                        )
+                yield PurePosixPath(os.fsdecode(path)), kind, content
+
+        write_tree_files(directory, files())

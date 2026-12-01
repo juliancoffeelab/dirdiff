@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import posixpath
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol, TypedDict
 
 from dirdiff.engines import DirdiffError, git_executable
@@ -135,6 +136,7 @@ __all__ = [
     "WorkspaceStorageProtocol",
     "display_name_for_repo_paths",
     "git_executable",
+    "write_tree_files",
 ]
 
 
@@ -360,6 +362,36 @@ class ChangeSourceProtocol(Protocol):
         self,
         files: Sequence[FileChange],
     ) -> Sequence[LoadedFile]: ...
+
+    def full_tree_identities(self) -> tuple[bytes, bytes]:
+        """Identify each side's complete tree beyond the captured Files.
+
+        Returns (left, right). Together with the captured Files' own facts the
+        two values determine both complete trees, so they join Snapshot
+        equality. A value is opaque and namespaced by the source. The value of
+        the `tree_side()` side determines that tree's content on its own, so
+        it addresses the tree in the shared tree store. May follow only
+        `changes()`; the observation it makes is retained for `write_tree`.
+        """
+        ...
+
+    def tree_side(self) -> Literal["left", "right"]:
+        """The side whose complete tree the source reads apart from the
+        captured Files, the left one when both are; the other side is that
+        tree with the captured Files laid over it. Raises `DirdiffError` when
+        neither side has such a tree.
+        """
+        ...
+
+    def write_tree(self, directory: Path) -> None:
+        """Write the `tree_side()` side's complete tree into an existing empty
+        directory: the tree `full_tree_identities()` observed, never the live
+        worktree. Repository references are not written. Raises
+        `DirdiffError` when the tree cannot be written, two of its paths naming
+        one entry on this file system included; the directory's
+        content is then unspecified.
+        """
+        ...
 
 
 def load_file_sides(
@@ -666,3 +698,61 @@ class SourceFiles:
             )
             for file in files
         )
+
+
+def write_tree_files(
+    directory: Path,
+    files: Iterable[
+        tuple[PurePosixPath, Literal["file", "executable", "link"], bytes]
+    ],
+) -> None:
+    """Write `(path, kind, content)` files into an existing directory; a
+    link's content is its target, and a file replaces one already at its
+    path. Raises `DirdiffError` when a file cannot be written, and when two
+    paths name one entry on this file system (paths differing only in case on
+    a case-insensitive one, or a file where another path needs a directory),
+    rather than store one over the other; the paths already in the directory
+    take part under their spelling there.
+    """
+    created: set[PurePosixPath] = set()
+
+    def unreadable(error: OSError) -> None:
+        raise DirdiffError(
+            f"Cannot read {error.filename}: {error.strerror}"
+        ) from error
+
+    for root, directories, names in os.walk(directory, onerror=unreadable):
+        relative = PurePosixPath(Path(root).relative_to(directory).as_posix())
+        created.update(relative / name for name in [*directories, *names])
+    for path, kind, content in files:
+        # Every entry here was walked or created by this loop, so an existing
+        # entry under a spelling not known yet is another path's entry.
+        for prefix in [*reversed(path.parents[:-1]), path]:
+            if prefix in created:
+                continue
+            if os.path.lexists(directory / prefix):
+                entry = os.lstat(directory / prefix)
+                other = next(
+                    (
+                        known
+                        for known in created
+                        if os.path.samestat(os.lstat(directory / known), entry)
+                    ),
+                    None,
+                )
+                assert other is not None, f"{directory} changed while written"
+                raise DirdiffError(
+                    f"Cannot write {path}: {other} and {prefix} are one "
+                    "path on this file system."
+                )
+            created.add(prefix)
+        target = directory / path
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if kind == "link":
+                os.symlink(os.fsdecode(content), target)
+            else:
+                target.write_bytes(content)
+                target.chmod(0o755 if kind == "executable" else 0o644)
+        except OSError as error:
+            raise DirdiffError(f"Cannot write {path}: {error}") from error
