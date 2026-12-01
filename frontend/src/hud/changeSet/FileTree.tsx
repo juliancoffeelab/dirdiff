@@ -13,7 +13,7 @@ import type {
 } from "../../api/api";
 import { useToasts } from "../../comp/Toasts";
 import { assert, expect } from "../../utils";
-import type { DiffViewMode } from "../App";
+import type { DiffViewMode } from "../view";
 import type { BayRenderMode } from "../fileCard/FileCard";
 import {
   fileDisplayName,

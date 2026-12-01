@@ -20,7 +20,7 @@ import {
   presentError,
   useToasts,
 } from "../../comp/Toasts";
-import type { DiffViewMode } from "../App";
+import type { DiffViewMode } from "../view";
 import type {
   FileState,
   FullFileState,
@@ -49,6 +49,9 @@ import { assert, expect } from "../../utils";
 
 export type { BayHandle, BayRenderMode, BayRenderModes } from "./FrameView";
 export type { LineCell } from "./grids/text/rowDom";
+// The Structure view mounts one File's grid for an item diff, outside a card.
+export { TextDiffGrid } from "./grids/text/TextDiffGrid";
+export type { TextGrid } from "./grids/text/textGrid";
 
 export type FileCardHandle = {
   // Expands the File and the target's bay, then reveals the line in it.

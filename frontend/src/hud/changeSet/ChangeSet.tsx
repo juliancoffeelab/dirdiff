@@ -30,7 +30,7 @@ import {
   useToasts,
 } from "../../comp/Toasts";
 import { assert, expect } from "../../utils";
-import type { DiffViewMode } from "../App";
+import type { DiffViewMode, HudView } from "../view";
 import type { AppHeaderOutlets } from "../AppHeader";
 import {
   FileCard,
@@ -51,6 +51,7 @@ import {
 import { linePins } from "../linePins";
 import { useNavigation, writeInitialHunkSelection } from "../navigation";
 import type { StoredProfile } from "../Profile";
+import type { HistoryHost } from "../review/History";
 import { ReviewProvider } from "../review/Review";
 import {
   calculateDirectoryExpansion,
@@ -58,12 +59,13 @@ import {
   FileTree,
 } from "./FileTree";
 import { ChangeSetShell, type HunkDisplay } from "./Shell";
+import { StructureView } from "./Structure";
 
 type ChangeSetProps = {
   active: boolean;
   params: DiffParams;
   engine: DiffEngine;
-  view: DiffViewMode;
+  view: HudView;
   fileTreeOpen: boolean;
   debugHudOpen: boolean;
   profile: StoredProfile | null;
@@ -134,7 +136,7 @@ export function ChangeSet(props: ChangeSetProps): JSX.Element {
 type ChangeSetContentProps = {
   params: DiffParams;
   engine: DiffEngine;
-  view: DiffViewMode;
+  view: HudView;
   fileTreeOpen: boolean;
   debugHudOpen: boolean;
   profile: StoredProfile | null;
@@ -302,8 +304,12 @@ type ChangeSetSnapshotProps = {
   onFileSequenceChange(stop: (() => Promise<void>) | null): void;
 };
 
-type ReviewSnapshotBoundaryProps = Omit<ChangeSetSnapshotProps, "engine"> & {
+type ReviewSnapshotBoundaryProps = Omit<
+  ChangeSetSnapshotProps,
+  "engine" | "view"
+> & {
   engine: DiffEngine;
+  view: HudView;
   historyOpen: boolean;
   onHistoryOpenChange(open: boolean): void;
 };
@@ -371,6 +377,8 @@ function ReviewSnapshotBoundary(
   onCleanup(() => reviewNavigationAbort.abort());
   const files = manifestFilesInOrder(props.manifest.tree);
   const reviewFileIndexes = new Map<string, number>();
+  const oldFileIndexes = new Map<string, number>();
+  const newFileIndexes = new Map<string, number>();
   files.forEach((file, fileIndex) => {
     const key = JSON.stringify([file.entry.left_path, file.entry.right_path]);
     assert(
@@ -378,10 +386,33 @@ function ReviewSnapshotBoundary(
       "Review navigation requires unique manifest File pairs.",
     );
     reviewFileIndexes.set(key, fileIndex);
+    for (const [indexes, path] of [
+      [oldFileIndexes, file.entry.left_path],
+      [newFileIndexes, file.entry.right_path],
+    ] as const) {
+      if (path !== null) {
+        assert(
+          !indexes.has(path),
+          "Copies are never detected, so a path names one File on its side.",
+        );
+        indexes.set(path, fileIndex);
+      }
+    }
   });
   const [laneFileState, setLaneFileState] = createSignal<
     FileLane["fileState"] | null
   >(null);
+  // Switching between split and inline keeps the mounted lane.
+  const laneView = createMemo(() =>
+    props.view === "structure" ? null : props.view,
+  );
+  // The Structure view has no inline History slot; it uses the fixed host,
+  // whose closed toggle sits under the graph's header, which registers as a
+  // File header. A memo, because ReviewProvider reads it outside any root,
+  // from an animation frame.
+  const historyHost = createMemo(
+    (): HistoryHost => (props.view === "inline" ? "inline" : "fixed"),
+  );
   // The inline History toggle portals into the third ChangeSet grid child; the
   // Split toggle and the panel live in History's own fixed host.
   const [inlineHistoryTarget, setInlineHistoryTarget] =
@@ -472,7 +503,7 @@ function ReviewSnapshotBoundary(
   return (
     <ReviewProvider
       snapshotId={props.manifest.snapshot_id}
-      view={props.view}
+      historyHost={historyHost()}
       historyOpen={props.historyOpen}
       onHistoryOpenChange={props.onHistoryOpenChange}
       profile={props.profile}
@@ -485,24 +516,56 @@ function ReviewSnapshotBoundary(
     >
       <Show when={configuration()} keyed>
         {(engine) => (
-          <ChangeSetSnapshot
-            params={props.params}
-            engine={engine}
-            manifest={props.manifest}
-            view={props.view}
-            fileTreeOpen={props.fileTreeOpen}
-            profile={props.profile}
-            appHeaderOutlets={props.appHeaderOutlets}
-            hunkDisplay={props.hunkDisplay}
-            state={props.state}
-            setState={props.setState}
-            onFileTreeOpenChange={props.onFileTreeOpenChange}
-            onFileSequenceChange={props.onFileSequenceChange}
-            onFileNavigabilityChange={(fileState) =>
-              setLaneFileState(() => fileState)
+          <Show
+            when={laneView()}
+            fallback={
+              <>
+                <Portal mount={props.appHeaderOutlets.summary()}>
+                  <ManifestStatistics summary={props.manifest.summary} />
+                </Portal>
+                <p class="status change-set-title">
+                  {changeSetTitle(props.params, props.manifest)}
+                </p>
+                {/* The one change set History measures: the open view
+                  covers it from this element's top. */}
+                <div class="diff-workspace">
+                  <UnexpectedErrorBoundary
+                    title="Could not render structure"
+                    retryOnR={false}
+                  >
+                    <StructureView
+                      snapshotId={props.manifest.snapshot_id}
+                      engine={engine}
+                      files={files}
+                      fileIndexes={{ old: oldFileIndexes, new: newFileIndexes }}
+                      profile={props.profile}
+                    />
+                  </UnexpectedErrorBoundary>
+                </div>
+              </>
             }
-            onInlineHistoryTargetChange={setInlineHistoryTarget}
-          />
+          >
+            {(view) => (
+              <ChangeSetSnapshot
+                params={props.params}
+                engine={engine}
+                manifest={props.manifest}
+                view={view()}
+                fileTreeOpen={props.fileTreeOpen}
+                profile={props.profile}
+                appHeaderOutlets={props.appHeaderOutlets}
+                hunkDisplay={props.hunkDisplay}
+                state={props.state}
+                setState={props.setState}
+                onFileTreeOpenChange={props.onFileTreeOpenChange}
+                onFileSequenceChange={props.onFileSequenceChange}
+                onFileNavigabilityChange={(fileState) =>
+                  setLaneFileState(() => fileState)
+                }
+                onInlineHistoryTargetChange={setInlineHistoryTarget}
+              />
+            )}
+          </Show>
         )}
       </Show>
     </ReviewProvider>

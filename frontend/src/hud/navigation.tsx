@@ -1,7 +1,8 @@
 import {
   createContext,
+  createEffect,
+  on,
   onCleanup,
-  onMount,
   useContext,
   type Accessor,
   type JSX,
@@ -9,6 +10,7 @@ import {
 import { useToasts } from "../comp/Toasts";
 import { assert, expect } from "../utils";
 import type { LinePinTarget } from "./linePins";
+import { useHudView } from "./view";
 import {
   bayContaining,
   fileCardAt,
@@ -391,6 +393,7 @@ export function NavigationProvider(
   props: NavigationProviderProps,
 ): JSX.Element {
   const toast = useToasts();
+  const view = useHudView();
   let alive = true;
   // Overlapping commands keep bay virtualization paused until the last one
   // settles; each releases its increment in finally, even after disposal.
@@ -992,6 +995,15 @@ export function NavigationProvider(
     if (!alive) {
       return { state: "stopped" };
     }
+    // The Structure view mounts no FileCards for these to act on.
+    if (
+      view() === "structure" &&
+      (command.kind === "next-hunk" ||
+        command.kind === "previous-hunk" ||
+        command.kind === "top")
+    ) {
+      return { state: "complete" };
+    }
     activeOperations += 1;
     try {
       if (command.kind !== "line") {
@@ -1037,197 +1049,206 @@ export function NavigationProvider(
   }
 
   // Native document listeners: the scroll source can be wheel, touch, keyboard
-  // or a nested FileTree outside JSX events. One AbortController removes them
-  // all on cleanup, which also revokes permission for a queued frame.
-  onMount(() => {
-    const root = props.root();
-    if (renderDamaged(root)) {
-      return;
-    }
-    // Loading and error shells have no navigable DOM.
-    if (fileCardsIn(root).length === 0) {
-      return;
-    }
+  // or a nested FileTree outside JSX events. They exist exactly while the
+  // view is split or inline: the effect installs them when the view becomes
+  // one (at mount, or on leaving the Structure view, after the lane's
+  // FileCards are in the DOM) and its cleanup removes them when the view
+  // changes or the provider is disposed. One AbortController removes them all
+  // on cleanup, which also revokes permission for a queued frame.
+  createEffect(
+    on(view, (current) => {
+      if (current === "structure") {
+        return;
+      }
+      const root = props.root();
+      if (renderDamaged(root)) {
+        return;
+      }
+      // Loading and error shells have no navigable DOM.
+      if (fileCardsIn(root).length === 0) {
+        return;
+      }
 
-    const scrollingElement = expect(
-      document.scrollingElement,
-      "Scroll following requires a document scroll element.",
-    );
-    const abortController = new AbortController();
-    const passiveListener = {
-      passive: true,
-      signal: abortController.signal,
-    };
-
-    function documentCanScroll(direction: "up" | "down"): boolean {
-      const maximumScrollTop = Math.max(
-        0,
-        scrollingElement.scrollHeight - scrollingElement.clientHeight,
+      const scrollingElement = expect(
+        document.scrollingElement,
+        "Scroll following requires a document scroll element.",
       );
+      const abortController = new AbortController();
+      const passiveListener = {
+        passive: true,
+        signal: abortController.signal,
+      };
 
-      return direction === "up"
-        ? scrollingElement.scrollTop > 0
-        : scrollingElement.scrollTop < maximumScrollTop;
-    }
+      function documentCanScroll(direction: "up" | "down"): boolean {
+        const maximumScrollTop = Math.max(
+          0,
+          scrollingElement.scrollHeight - scrollingElement.clientHeight,
+        );
 
-    function reportScrollFollowError(error: unknown): void {
-      scrollGuard.stop();
-      toast.showError("Scroll following failed", error);
-    }
+        return direction === "up"
+          ? scrollingElement.scrollTop > 0
+          : scrollingElement.scrollTop < maximumScrollTop;
+      }
 
-    // At most one selection calculation per animation frame. The callback
-    // re-checks the guard, so any stop between scheduling and the frame
-    // (scrollend, programmatic navigation, modal blocking, guard errors)
-    // cancels the pending calculation instead of reselecting afterward.
-    let pendingScrollFollow: number | null = null;
-
-    document.addEventListener(
-      "scroll",
-      (event) => {
-        // A nested scroller consumed the recognized input. It must not leave
-        // permission behind unless document scrolling already started.
-        if (event.target !== document) {
-          scrollGuard.scrolled("nested");
-          return;
-        }
-
-        if (!scrollGuard.ok()) {
-          return;
-        }
-
-        scrollGuard.scrolled("document");
-
-        if (pendingScrollFollow !== null) {
-          return;
-        }
-        pendingScrollFollow = requestAnimationFrame(() => {
-          pendingScrollFollow = null;
-          if (!scrollGuard.ok() || !root.isConnected) {
-            return;
-          }
-          try {
-            scrollFollow(root);
-          } catch (error: unknown) {
-            reportScrollFollowError(error);
-          }
-        });
-      },
-      { ...passiveListener, capture: true },
-    );
-    document.addEventListener(
-      "scrollend",
-      () => {
+      function reportScrollFollowError(error: unknown): void {
         scrollGuard.stop();
-      },
-      passiveListener,
-    );
-    document.addEventListener(
-      "wheel",
-      (event) => {
-        if (event.deltaY === 0 || event.ctrlKey) {
-          return;
-        }
+        toast.showError("Scroll following failed", error);
+      }
 
-        const direction = event.deltaY < 0 ? "up" : "down";
+      // At most one selection calculation per animation frame. The callback
+      // re-checks the guard, so any stop between scheduling and the frame
+      // (scrollend, programmatic navigation, modal blocking, guard errors)
+      // cancels the pending calculation instead of reselecting afterward.
+      let pendingScrollFollow: number | null = null;
 
-        if (!documentCanScroll(direction)) {
-          scrollGuard.stop();
-          return;
-        }
-
-        scrollGuard.input("wheel");
-      },
-      passiveListener,
-    );
-    document.addEventListener(
-      "touchstart",
-      (event) => {
-        try {
-          touchController.set(event);
-        } catch (error: unknown) {
-          reportScrollFollowError(error);
-        }
-      },
-      passiveListener,
-    );
-    document.addEventListener(
-      "touchmove",
-      (event) => {
-        try {
-          const direction = touchController.comparedDirection(event);
-
-          if (direction === null) {
+      document.addEventListener(
+        "scroll",
+        (event) => {
+          // A nested scroller consumed the recognized input. It must not leave
+          // permission behind unless document scrolling already started.
+          if (event.target !== document) {
+            scrollGuard.scrolled("nested");
             return;
           }
+
+          if (!scrollGuard.ok()) {
+            return;
+          }
+
+          scrollGuard.scrolled("document");
+
+          if (pendingScrollFollow !== null) {
+            return;
+          }
+          pendingScrollFollow = requestAnimationFrame(() => {
+            pendingScrollFollow = null;
+            if (!scrollGuard.ok() || !root.isConnected) {
+              return;
+            }
+            try {
+              scrollFollow(root);
+            } catch (error: unknown) {
+              reportScrollFollowError(error);
+            }
+          });
+        },
+        { ...passiveListener, capture: true },
+      );
+      document.addEventListener(
+        "scrollend",
+        () => {
+          scrollGuard.stop();
+        },
+        passiveListener,
+      );
+      document.addEventListener(
+        "wheel",
+        (event) => {
+          if (event.deltaY === 0 || event.ctrlKey) {
+            return;
+          }
+
+          const direction = event.deltaY < 0 ? "up" : "down";
 
           if (!documentCanScroll(direction)) {
             scrollGuard.stop();
             return;
           }
 
-          scrollGuard.input("touch");
-        } catch (error: unknown) {
-          reportScrollFollowError(error);
-        }
-      },
-      passiveListener,
-    );
-    document.addEventListener(
-      "keydown",
-      (event) => {
-        if (
-          event.defaultPrevented ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.altKey ||
-          ![
-            "ArrowUp",
-            "ArrowDown",
-            "PageUp",
-            "PageDown",
-            "Home",
-            "End",
-            " ",
-          ].includes(event.key)
-        ) {
-          return;
-        }
-        const target = event.target;
-        // Editable controls and Space-activated controls retain their native
-        // behavior and must not arm document scroll following.
-        if (
-          target instanceof HTMLElement &&
-          (target.isContentEditable ||
-            target instanceof HTMLInputElement ||
-            target instanceof HTMLTextAreaElement ||
-            target instanceof HTMLSelectElement ||
-            (event.key === " " && target.closest("button, a[href]") !== null))
-        ) {
-          return;
-        }
-        const direction =
-          event.key === "ArrowUp" ||
-          event.key === "PageUp" ||
-          event.key === "Home" ||
-          (event.key === " " && event.shiftKey)
-            ? "up"
-            : "down";
+          scrollGuard.input("wheel");
+        },
+        passiveListener,
+      );
+      document.addEventListener(
+        "touchstart",
+        (event) => {
+          try {
+            touchController.set(event);
+          } catch (error: unknown) {
+            reportScrollFollowError(error);
+          }
+        },
+        passiveListener,
+      );
+      document.addEventListener(
+        "touchmove",
+        (event) => {
+          try {
+            const direction = touchController.comparedDirection(event);
 
-        if (!documentCanScroll(direction)) {
-          scrollGuard.stop();
-          return;
-        }
+            if (direction === null) {
+              return;
+            }
 
-        scrollGuard.input("keyboard");
-      },
-      { signal: abortController.signal },
-    );
+            if (!documentCanScroll(direction)) {
+              scrollGuard.stop();
+              return;
+            }
 
-    onCleanup(() => {
-      abortController.abort();
-      scrollGuard.stop();
-    });
-  });
+            scrollGuard.input("touch");
+          } catch (error: unknown) {
+            reportScrollFollowError(error);
+          }
+        },
+        passiveListener,
+      );
+      document.addEventListener(
+        "keydown",
+        (event) => {
+          if (
+            event.defaultPrevented ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            ![
+              "ArrowUp",
+              "ArrowDown",
+              "PageUp",
+              "PageDown",
+              "Home",
+              "End",
+              " ",
+            ].includes(event.key)
+          ) {
+            return;
+          }
+          const target = event.target;
+          // Editable controls and Space-activated controls retain their native
+          // behavior and must not arm document scroll following.
+          if (
+            target instanceof HTMLElement &&
+            (target.isContentEditable ||
+              target instanceof HTMLInputElement ||
+              target instanceof HTMLTextAreaElement ||
+              target instanceof HTMLSelectElement ||
+              (event.key === " " && target.closest("button, a[href]") !== null))
+          ) {
+            return;
+          }
+          const direction =
+            event.key === "ArrowUp" ||
+            event.key === "PageUp" ||
+            event.key === "Home" ||
+            (event.key === " " && event.shiftKey)
+              ? "up"
+              : "down";
+
+          if (!documentCanScroll(direction)) {
+            scrollGuard.stop();
+            return;
+          }
+
+          scrollGuard.input("keyboard");
+        },
+        { signal: abortController.signal },
+      );
+
+      onCleanup(() => {
+        abortController.abort();
+        scrollGuard.stop();
+      });
+    }),
+  );
   onCleanup(() => {
     alive = false;
   });

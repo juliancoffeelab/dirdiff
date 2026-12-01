@@ -636,6 +636,91 @@ const ComposedDiffSchema = z
 
 export type FileDiff = z.infer<typeof ComposedDiffSchema>;
 
+const StructureItemSideSchema = z.strictObject({
+  path: FilePathSchema,
+  parent: z.string().nullable(),
+  ranges: z.array(z.tuple([z.number().int(), z.number().int()])),
+});
+
+export type StructureItemSide = z.infer<typeof StructureItemSideSchema>;
+
+const StructureItemSchema = z.strictObject({
+  key: z.string().min(1),
+  kind: z.string(),
+  name: z.string(),
+  old_name: z.string().nullable(),
+  old: StructureItemSideSchema.nullable(),
+  new: StructureItemSideSchema.nullable(),
+  moved: z.boolean(),
+  renamed: z.boolean(),
+  modified: z.boolean(),
+  labels: z.array(z.enum(["cosmetic", "reordered"])),
+  relations_reported: z.boolean(),
+  changed_file: z.boolean(),
+  unfollowed: z.boolean(),
+});
+
+export type StructureItem = z.infer<typeof StructureItemSchema>;
+
+const StructureRelationSchema = z.strictObject({
+  source: z.string().min(1),
+  target: z.string().min(1),
+  kind: z.string().min(1),
+  status: z.enum(["added", "removed", "unchanged", "unfollowed"]),
+});
+
+export type StructureRelation = z.infer<typeof StructureRelationSchema>;
+
+const StructureEngineConfigSchema = z.strictObject({
+  engine: z.literal("sem"),
+});
+export type StructureEngineConfig = z.infer<typeof StructureEngineConfigSchema>;
+
+const SnapshotStructureSchema = z.discriminatedUnion("kind", [
+  z
+    .strictObject({
+      kind: z.literal("structure"),
+      tool: z.string(),
+      version: z.string(),
+      commands: z.array(z.array(z.string())),
+      items: z.array(StructureItemSchema),
+      relations: z.array(StructureRelationSchema),
+    })
+    .superRefine((structure, context) => {
+      const keys = new Set(structure.items.map((item) => item.key));
+      if (keys.size !== structure.items.length) {
+        context.addIssue({ code: "custom", message: "Duplicate item key." });
+      }
+      for (const relation of structure.relations) {
+        if (!keys.has(relation.source) || !keys.has(relation.target)) {
+          context.addIssue({
+            code: "custom",
+            message: `Relation ${relation.source} -> ${relation.target} names a missing item.`,
+          });
+        }
+      }
+      for (const item of structure.items) {
+        for (const side of [item.old, item.new]) {
+          if (side?.parent != null && !keys.has(side.parent)) {
+            context.addIssue({
+              code: "custom",
+              message: `Item ${item.key} names a missing parent ${side.parent}.`,
+            });
+          }
+        }
+      }
+    }),
+  z.strictObject({ kind: z.literal("unavailable"), reason: z.string() }),
+]);
+
+export type SnapshotStructure = z.infer<typeof SnapshotStructureSchema>;
+
+/**
+ * Which drawn box of an item the item panel cuts: `both` for an item that
+ * did not move, `old`/`new` for the "moved out"/"moved in" box of a moved one.
+ */
+export type StructureBox = "both" | "old" | "new";
+
 export const ReviewIdSchema = z.string().regex(/^[0-9a-f]{32}$/u);
 
 export type ReviewId = z.infer<typeof ReviewIdSchema>;
@@ -2088,6 +2173,31 @@ export const api = {
         queryFn: ({ signal: abortSignal }) =>
           requestFileDiff(engine, snapshotId, entry, abortSignal, timeout),
         meta: { errorTitle: "Failed to load file diff" },
+        ...snapshotQuery,
+      });
+    },
+
+    // Every fetch analyses both whole trees; the answer lives only here.
+    structure(engine: StructureEngineConfig, snapshotId: string) {
+      return queryOptions({
+        queryKey: ["change-set", "structure", engine, snapshotId] as const,
+        queryFn: ({ signal: abortSignal }) => {
+          const search = snapshotSearchParams(snapshotId);
+          search.set(
+            "engine",
+            JSON.stringify(StructureEngineConfigSchema.parse(engine)),
+          );
+          return requestJson(
+            {
+              input: `/api/structure?${search.toString()}`,
+              init: {},
+              abortSignal,
+              timeoutMs: SLOW_DIFF_TIMEOUT_MS,
+            },
+            SnapshotStructureSchema,
+          );
+        },
+        meta: { errorTitle: "Failed to load structure" },
         ...snapshotQuery,
       });
     },

@@ -48,9 +48,10 @@ button {
 }
 
 .app-shell {
+  --app-shell-bottom-space: 72px;
   width: 100vw;
   margin: 0 auto;
-  padding: 0 0 72px;
+  padding: 0 0 var(--app-shell-bottom-space);
 }
 
 .app-shell > :not(.diff-workspace) {
@@ -564,12 +565,12 @@ h1 {
   min-width: min(320px, 40vw);
 }
 
-.engine-options-menu {
+.ui-options-menu {
   position: relative;
   display: inline-flex;
 }
 
-.engine-options-trigger {
+.ui-options-trigger {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -588,20 +589,20 @@ h1 {
     color 120ms ease;
 }
 
-.engine-options-trigger:hover {
+.ui-options-trigger:hover {
   border-color: #c7bcaa;
   background: #fff;
 }
 
-.engine-options-trigger:focus-visible,
-.engine-options-menu:has(> :popover-open) .engine-options-trigger {
+.ui-options-trigger:focus-visible,
+.ui-options-menu:has(> :popover-open) .ui-options-trigger {
   border-color: #24231f;
   background: #fff;
   box-shadow: 0 0 0 2px #ece6d8;
   outline: 0;
 }
 
-.engine-options-trigger-icon {
+.ui-options-trigger-icon {
   width: 16px;
   height: 16px;
   fill: none;
@@ -611,7 +612,7 @@ h1 {
   stroke-linejoin: round;
 }
 
-.engine-options-badge {
+.ui-options-badge {
   position: absolute;
   top: 4px;
   right: 4px;
@@ -621,7 +622,7 @@ h1 {
   background: #167951;
 }
 
-.engine-options-popover {
+.ui-options-popover {
   /* Opening sets viewport coordinates; scrolling must not re-anchor the popup. */
   position-anchor: none;
   /* Selects inside open menus past the panel edge; nothing here scrolls. */
@@ -634,20 +635,22 @@ h1 {
   border: 1px solid #d8d0c2;
   background: #fffdf8;
   box-shadow: 0 10px 24px rgb(36 35 31 / 16%);
+  /* A DOM child of its trigger's line, which may not wrap. */
+  white-space: normal;
 }
 
-.engine-options-popover:popover-open {
+.ui-options-popover:popover-open {
   display: grid;
 }
 
-.engine-options-popover-header {
+.ui-options-popover-header {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 10px;
 }
 
-.engine-options-popover-icon {
+.ui-options-popover-icon {
   width: 18px;
   height: 18px;
   flex: 0 0 auto;
@@ -658,25 +661,25 @@ h1 {
   stroke-linejoin: round;
 }
 
-.engine-options-popover-copy {
+.ui-options-popover-copy {
   display: grid;
   gap: 2px;
   min-width: 0;
 }
 
-.engine-options-popover-copy strong {
+.ui-options-popover-copy strong {
   font-size: 13px;
   line-height: 1.1;
 }
 
-.engine-options-popover-copy span {
+.ui-options-popover-copy span {
   color: #6a665d;
   font-size: 11px;
   line-height: 1.1;
   text-transform: uppercase;
 }
 
-.engine-options-popover-divider {
+.ui-options-popover-divider {
   height: 1px;
   background: #ece6d8;
 }
@@ -1501,7 +1504,9 @@ h1 {
   --review-view-inset: max(24px, calc((100% - var(--review-view-column)) / 2));
 }
 
-/* Closed, the host shows only the Split toggle, just under the File header. */
+/* Closed, the host shows only the Split toggle, just under the File header
+   (in the Structure view, the graph's header), or with no header at the
+   change set's top. */
 .review-history-host:not(.review-history-open) {
   position: fixed;
   top: var(--review-history-top);
@@ -5079,4 +5084,824 @@ h1 {
   color: #6a665d;
   font-size: 12px;
   line-height: 1.45;
+}
+
+/* Hunk navigation has no File lane to act on in the Structure view. */
+.hint-hud button:disabled {
+  border-color: #e6e0d4;
+  color: #a39d91;
+  cursor: default;
+}
+
+/* As tall as the viewport below the app header, so the page scrolls only to
+   bring it into place; the graph pans inside its canvas. */
+.structure-view {
+  /* Into the shell's bottom space, which keeps a File lane's last rows clear
+     of the HUD; the canvas pans freely and the panel body has its own. */
+  margin-bottom: calc(-1 * var(--app-shell-bottom-space));
+}
+
+/* The view spans the full width for the graph; what stands in for the graph
+   keeps the change set's gutter. */
+.structure-view > .status,
+.structure-view > .notice {
+  margin-inline: var(--app-gutter);
+}
+
+.structure-unavailable p {
+  margin: 6px 0 0;
+  color: #625f58;
+}
+
+.structure-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.structure-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.structure-layout-selected {
+  grid-template-columns: minmax(0, 1fr) minmax(420px, 44%);
+}
+
+.structure-main {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--app-header-sticky-offset));
+  min-width: 0;
+  border: 1px solid #ded8cc;
+  background: #fffdf8;
+}
+
+.structure-graph-header {
+  position: sticky;
+  top: var(--app-header-sticky-offset);
+  z-index: 3;
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #ded8cc;
+  background: #f4f1ea;
+  white-space: nowrap;
+}
+
+.structure-engine-select .ui-select-trigger {
+  min-height: 28px;
+  padding-right: 30px;
+}
+
+.structure-engine-select .ui-select-trigger::after {
+  right: 11px;
+}
+
+.structure-graph-header .ui-options-trigger {
+  width: 28px;
+  height: 28px;
+}
+
+.structure-blocks,
+.structure-zoom {
+  display: inline-flex;
+  align-items: center;
+}
+
+.structure-blocks {
+  margin-left: auto;
+}
+
+.structure-blocks button,
+.structure-zoom button,
+.structure-legend-trigger {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid #ded8cc;
+  border-radius: 0;
+  margin-left: -1px;
+  background: #fffdf8;
+  color: #24231f;
+  font-size: 13px;
+}
+
+.structure-blocks button:first-child,
+.structure-zoom button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.structure-blocks button:last-child,
+.structure-zoom button:last-child {
+  border-radius: 0 5px 5px 0;
+}
+
+.structure-legend-trigger {
+  border-radius: 50%;
+  margin-left: 0;
+  padding: 0;
+  font-weight: 700;
+}
+
+.structure-blocks button:hover,
+.structure-zoom button:hover,
+.structure-legend-trigger:hover {
+  background: #fff;
+}
+
+.structure-zoom-level {
+  min-width: 46px;
+  font-variant-numeric: tabular-nums;
+}
+
+.structure-legend {
+  position: fixed;
+  inset: auto;
+  width: 600px;
+  margin: 0;
+  padding: 4px 14px 10px;
+  border: 1px solid #ded8cc;
+  background: #fffdf8;
+  box-shadow: 0 10px 24px rgb(36 35 31 / 16%);
+  color: #6a665d;
+  font-size: 12px;
+}
+
+.structure-legend:popover-open {
+  display: grid;
+}
+
+/* Each group is one grid, so every label in a group starts on one edge. */
+.structure-legend-section {
+  display: grid;
+  align-items: center;
+  gap: 7px 8px;
+  padding: 8px 0 10px;
+  border-top: 1px solid #ebe5d9;
+}
+
+.structure-legend-section:first-child {
+  border-top: 0;
+}
+
+.structure-legend-section.statuses {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.structure-legend-section.kinds {
+  grid-template-columns: 14px 1fr 14px 1fr;
+}
+
+.structure-legend-section.counts {
+  grid-template-columns: max-content 1fr;
+}
+
+.structure-legend-section.relations {
+  grid-template-columns: 40px 1fr 40px 1fr;
+}
+
+.structure-legend-heading {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #8c867c;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.structure-legend-section.kinds > .structure-legend-wide {
+  grid-column: 2 / -1;
+}
+
+.structure-legend-section.relations > .structure-legend-wide {
+  grid-column: 1 / -1;
+}
+
+.structure-legend-box {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 6px;
+  border: 1.5px solid;
+  border-radius: 5px;
+}
+
+.structure-legend-icon {
+  width: 13px;
+  height: 13px;
+  color: #6a665d;
+}
+
+.structure-legend-count {
+  margin-right: 6px;
+  font-weight: 600;
+}
+
+.structure-legend-count.added {
+  color: #146b3b;
+}
+
+.structure-legend-count.removed {
+  color: #971d28;
+}
+
+.structure-legend-count.modified {
+  color: #7b4a0c;
+}
+
+.structure-legend-count.renamed {
+  color: #264d82;
+}
+
+.structure-legend-count.moved {
+  color: #a56abd;
+}
+
+/* The graph is placed by its pan offset alone, never by scrolling. */
+.structure-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 120px;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+}
+
+.structure-graph {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+}
+
+/* Each nesting depth has its own resting tone, so a block reads apart from
+   the block around it. */
+.structure-container {
+  stroke: #bdb6a7;
+  stroke-width: 1;
+}
+
+.structure-container.depth-0 {
+  fill: #f6f3ec;
+}
+
+.structure-container.depth-1 {
+  fill: #ede9df;
+}
+
+.structure-container.depth-2 {
+  fill: #f7f5ef;
+}
+
+.structure-container.depth-3 {
+  fill: #e8e4d8;
+}
+
+.structure-container.far {
+  stroke-dasharray: 4 3;
+}
+
+.structure-container.item.added,
+.structure-container.file.added {
+  stroke: #146b3b;
+}
+
+.structure-container.item.removed,
+.structure-container.file.removed {
+  stroke: #971d28;
+}
+
+.structure-container.item.modified,
+.structure-container.file.modified {
+  stroke: #7b4a0c;
+}
+
+.structure-container.item.renamed,
+.structure-container.file.renamed {
+  stroke: #264d82;
+}
+
+.structure-container.item.moved {
+  stroke: #a56abd;
+}
+
+.structure-container.item.unchanged {
+  stroke: #8c867c;
+}
+
+.structure-header,
+.structure-block-box {
+  cursor: pointer;
+}
+
+.structure-header rect {
+  fill: #e4dfd3;
+  stroke: #bdb6a7;
+}
+
+.structure-header text,
+.structure-block-box text {
+  fill: #24231f;
+  font-size: 11px;
+}
+
+.structure-header-name,
+.structure-block-name {
+  font:
+    600 12px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+}
+
+.structure-header.item.added rect,
+.structure-header.file.added rect {
+  fill: #e5f4e9;
+  stroke: #146b3b;
+}
+
+.structure-header.item.removed rect,
+.structure-header.file.removed rect {
+  fill: #f9e7e7;
+  stroke: #971d28;
+}
+
+.structure-header.item.modified rect,
+.structure-header.file.modified rect {
+  fill: #fff2c9;
+  stroke: #7b4a0c;
+}
+
+.structure-header.item.renamed rect,
+.structure-header.file.renamed rect {
+  fill: #e7eef8;
+  stroke: #264d82;
+}
+
+.structure-header.item.moved rect {
+  fill: #f6e5ff;
+  stroke: #a56abd;
+}
+
+.structure-header.item.unchanged rect {
+  fill: #fffdf8;
+  stroke: #8c867c;
+}
+
+.structure-block-box rect {
+  fill: #fbfaf7;
+  stroke: #9c9587;
+  stroke-width: 1.5;
+}
+
+.structure-block-box.far rect {
+  stroke-dasharray: 4 3;
+}
+
+.structure-block-box.empty {
+  cursor: default;
+}
+
+.structure-block-box.selected rect {
+  stroke-width: 3;
+  filter: drop-shadow(0 0 3px rgb(37 99 235 / 45%));
+}
+
+.structure-block-box.focused rect,
+.structure-block-box.linked rect,
+.structure-box.linked rect,
+.structure-header.linked rect {
+  stroke-width: 3;
+}
+
+.structure-counts-line {
+  font-size: 11px;
+}
+
+.structure-count.added {
+  fill: #146b3b;
+}
+
+.structure-count.removed {
+  fill: #971d28;
+}
+
+.structure-count.modified {
+  fill: #7b4a0c;
+}
+
+.structure-count.renamed {
+  fill: #264d82;
+}
+
+.structure-count.moved {
+  fill: #a56abd;
+}
+
+.structure-count.unchanged,
+.structure-count.note {
+  fill: #6a665d;
+}
+
+.structure-box {
+  cursor: pointer;
+}
+
+.structure-box rect {
+  stroke-width: 1.5;
+}
+
+.structure-box.focused rect,
+.structure-box.selected rect {
+  stroke-width: 3;
+}
+
+.structure-box.far rect {
+  stroke-dasharray: 4 3;
+}
+
+.structure-box.selected rect {
+  stroke-dasharray: none;
+  filter: drop-shadow(0 0 3px rgb(37 99 235 / 45%));
+}
+
+.structure-box-name {
+  fill: #24231f;
+  font:
+    12px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+}
+
+/* Box fill is the item's status colour, as in the File lane's deltas; a
+   changed File's collapsed box takes its File status colour. Renamed is
+   the FileTree's renamed blue (#5f8ed0) darkened, so its text reads as the
+   other statuses' does. */
+.structure-box.added rect,
+.structure-block-box.file.added rect,
+.structure-legend-box.added {
+  fill: #e5f4e9;
+  background: #e5f4e9;
+  stroke: #146b3b;
+  border-color: #146b3b;
+}
+
+.structure-box.removed rect,
+.structure-block-box.file.removed rect,
+.structure-legend-box.removed {
+  fill: #f9e7e7;
+  background: #f9e7e7;
+  stroke: #971d28;
+  border-color: #971d28;
+}
+
+.structure-box.modified rect,
+.structure-block-box.file.modified rect,
+.structure-legend-box.modified {
+  fill: #fff2c9;
+  background: #fff2c9;
+  stroke: #7b4a0c;
+  border-color: #7b4a0c;
+}
+
+.structure-box.renamed rect,
+.structure-block-box.file.renamed rect,
+.structure-legend-box.renamed {
+  fill: #e7eef8;
+  background: #e7eef8;
+  stroke: #264d82;
+  border-color: #264d82;
+}
+
+.structure-box.moved rect,
+.structure-legend-box.moved {
+  fill: #f6e5ff;
+  background: #f6e5ff;
+  stroke: #a56abd;
+  border-color: #a56abd;
+}
+
+.structure-box.unchanged rect,
+.structure-legend-box.unchanged,
+.structure-legend-box.far {
+  fill: #fffdf8;
+  background: #fffdf8;
+  stroke: #8c867c;
+  border-color: #8c867c;
+}
+
+.structure-legend-box.far {
+  border-style: dashed;
+}
+
+.structure-box.removed .structure-box-name {
+  text-decoration: line-through;
+}
+
+/* A cosmetic change keeps the modified border over a much fainter tint. */
+.structure-box.cosmetic rect,
+.structure-header.item.cosmetic rect,
+.structure-legend-box.cosmetic {
+  fill: #fffaea;
+  background: #fffaea;
+}
+
+.structure-kind-icon {
+  color: #6a665d;
+  pointer-events: none;
+}
+
+.structure-kind-icon.added {
+  color: #146b3b;
+}
+
+.structure-kind-icon.removed {
+  color: #971d28;
+}
+
+.structure-kind-icon.modified {
+  color: #7b4a0c;
+}
+
+.structure-kind-icon.renamed {
+  color: #264d82;
+}
+
+.structure-kind-icon.moved {
+  color: #a56abd;
+}
+
+.structure-kind-word {
+  fill: #6a665d;
+  font-size: 11px;
+}
+
+.structure-edge {
+  fill: none;
+  stroke-width: 2;
+}
+
+.structure-edge.added {
+  stroke: #146b3b;
+}
+
+.structure-edge.removed {
+  stroke: #971d28;
+  stroke-dasharray: 7 5;
+}
+
+.structure-edge.unchanged {
+  stroke: #8c867c;
+  stroke-width: 1.3;
+}
+
+.structure-edge.move {
+  stroke: #a56abd;
+  stroke-dasharray: 1.5 5;
+  stroke-linecap: round;
+}
+
+.structure-edge-group.focused .structure-edge {
+  stroke-width: 3.5;
+}
+
+.structure-edge-group.dimmed {
+  opacity: 0.25;
+}
+
+.structure-edge-group {
+  cursor: pointer;
+}
+
+/* A wide invisible stroke, so a thin arrow is easy to click. */
+.structure-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 10;
+}
+
+.structure-edge-group.picked .structure-edge {
+  stroke-width: 3.5;
+  filter: drop-shadow(0 0 3px rgb(43 98 201 / 55%));
+}
+
+.structure-strip {
+  fill: #8c867c;
+  opacity: 0.35;
+  cursor: pointer;
+}
+
+.structure-strip:hover {
+  opacity: 0.7;
+}
+
+.structure-strip.picked {
+  fill: rgb(43 98 201);
+  opacity: 1;
+}
+
+.structure-edge-count-bg {
+  fill: #fffdf8;
+  stroke: #bdb6a7;
+}
+
+.structure-edge-count {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.structure-edge-count.added {
+  fill: #146b3b;
+}
+
+.structure-edge-count.removed {
+  fill: #971d28;
+}
+
+.structure-edge-count.move {
+  fill: #a56abd;
+}
+
+/* Where the pointer is, drawn above the arrows in a bright blue, lighter than
+   renamed's dark blue. It takes no pointer events, so it never changes what
+   is under the pointer. */
+.structure-outline {
+  pointer-events: none;
+}
+
+.structure-outline-header {
+  fill: rgb(43 98 201 / 6%);
+  stroke: none;
+}
+
+.structure-outline-border {
+  fill: none;
+  stroke: rgb(43 98 201 / 45%);
+  stroke-width: 1.5;
+}
+
+.structure-outline .inner .structure-outline-header {
+  fill: rgb(43 98 201 / 16%);
+}
+
+.structure-outline .inner .structure-outline-border {
+  stroke: #2b62c9;
+  stroke-width: 3;
+}
+
+.structure-marker.added path {
+  fill: #146b3b;
+  stroke: #146b3b;
+}
+
+.structure-marker.removed path {
+  fill: #971d28;
+  stroke: #971d28;
+}
+
+.structure-marker.unchanged path {
+  fill: #8c867c;
+  stroke: #8c867c;
+}
+
+.structure-marker.move path {
+  fill: #a56abd;
+  stroke: #a56abd;
+}
+
+/* typeref: a hollow head; any other engine kind: an open chevron. */
+.structure-marker.hollow path {
+  fill: #fffdf8;
+  stroke-width: 1.6;
+}
+
+.structure-marker.open path {
+  fill: none;
+  stroke-width: 1.6;
+}
+
+.structure-marker.filled path {
+  stroke: none;
+}
+
+/* As tall as the graph column, so both reach the viewport bottom at the page
+   end; a sticky box cannot leave its grid area, so a taller one would be
+   pushed up under the app header there. The header stays out of the
+   scrolling body, so the body's elastic overscroll cannot drag it. */
+.structure-item-panel {
+  position: sticky;
+  top: var(--app-header-sticky-offset);
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--app-header-sticky-offset));
+  overflow: hidden;
+  border: 1px solid #ded8cc;
+  background: #fffdf8;
+}
+
+.structure-item-body {
+  flex: 1;
+  min-height: 0;
+  /* The last rows scroll clear of the HUD stack, which stands 22px above the
+     viewport bottom and is about 52px tall. */
+  padding-bottom: 96px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.structure-item-header {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #ded8cc;
+  background: #f4f1ea;
+  font-size: 13px;
+}
+
+.structure-item-header strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.structure-item-kind,
+.structure-item-status,
+.structure-item-path {
+  color: #6a665d;
+  font-size: 12px;
+}
+
+.structure-item-path {
+  flex-basis: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.structure-item-gap {
+  padding: 2px 12px;
+  border-block: 1px solid #ded8cc;
+  background: #f4f1ea;
+  color: #6a665d;
+  font-size: 11px;
+}
+
+.structure-item-note {
+  margin: 0;
+  padding: 12px;
+}
+
+.structure-item-body > .status,
+.structure-item-body > .notice {
+  margin: 12px;
+}
+
+.structure-link-list {
+  margin: 0;
+  padding: 8px 12px 12px 32px;
+  font-size: 12px;
+}
+
+.structure-link-list li {
+  padding: 5px 0;
+  border-bottom: 1px solid #eee9de;
+}
+
+.structure-link-item {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+}
+
+.structure-link-file {
+  color: #6a665d;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.structure-link-meta {
+  color: #6a665d;
+}
+
+.structure-link-meta.added {
+  color: #146b3b;
+}
+
+.structure-link-meta.removed {
+  color: #971d28;
+}
+
+.structure-link-meta.move {
+  color: #a56abd;
 }

@@ -22,7 +22,8 @@ in [`navigation.md`](navigation.md).
 - File indexes are depth-first manifest indexes, stable for the snapshot, and
   shared by the lane, `FileCard`, navigation, and FileTree. Duplicate file
   identities are an error.
-- Inactive Tabs keep their Tab state but mount no snapshot.
+- Inactive Tabs keep their Tab state but mount no snapshot. The Structure view
+  mounts no `ChangeSetSnapshot`, so no lane exists while it shows.
 
 ## Backend data
 

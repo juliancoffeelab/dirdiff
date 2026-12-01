@@ -29,7 +29,6 @@ import {
 import { UnexpectedErrorBoundary, useToasts } from "../../comp/Toasts";
 import { assert, expect } from "../../utils";
 import { z } from "zod";
-import type { DiffViewMode } from "../App";
 import type { LineCell } from "../fileCard/FileCard";
 import type { StoredProfile } from "../Profile";
 import {
@@ -39,7 +38,7 @@ import {
   type ReviewDraft,
 } from "./drafts";
 import { createThreadDiscussion } from "./discussion";
-import { ReviewHistory } from "./History";
+import { ReviewHistory, type HistoryHost } from "./History";
 import { CommentInput, InlineThreadPanel } from "./threadViews";
 
 const NO_THREADS: readonly ReviewThread[] = [];
@@ -309,7 +308,7 @@ export function useReview(): ReviewBinding {
 
 type ReviewProviderProps = {
   snapshotId: ReviewId;
-  view: DiffViewMode;
+  historyHost: HistoryHost;
   historyOpen: boolean;
   onHistoryOpenChange(open: boolean): void;
   profile: StoredProfile | null;
@@ -638,7 +637,7 @@ export function ReviewProvider(props: ReviewProviderProps): JSX.Element {
   }
 
   function updateSplitHistoryGeometry(): void {
-    if (props.view !== "split") {
+    if (props.historyHost !== "fixed") {
       setSplitHistoryTop(null);
       return;
     }
@@ -647,7 +646,16 @@ export function ReviewProvider(props: ReviewProviderProps): JSX.Element {
       return;
     }
     try {
+      // With no registered header (while Files load, and in a change set
+      // with none) the closed toggle sits at the change set's top, which
+      // scrolls with the page until it stops under the app header; never
+      // above the change set, over the launcher.
       if (firstFileHeader === null || !firstFileHeader.isConnected) {
+        const workspaces = document.querySelectorAll(".diff-workspace");
+        assert(
+          workspaces.length === 1,
+          "Split History requires exactly one change set.",
+        );
         const appShells = document.querySelectorAll(".app-shell");
         assert(
           appShells.length === 1 && appShells[0] instanceof HTMLElement,
@@ -658,11 +666,14 @@ export function ReviewProvider(props: ReviewProviderProps): JSX.Element {
             "--app-header-sticky-offset",
           ),
         );
+        const changeSetTop = workspaces[0].getBoundingClientRect().top;
         assert(
-          Number.isFinite(appHeaderOffset) && appHeaderOffset >= 0,
-          "Split History requires a measurable application header offset.",
+          Number.isFinite(appHeaderOffset) &&
+            appHeaderOffset >= 0 &&
+            Number.isFinite(changeSetTop),
+          "Split History requires a measurable change set and application header offset.",
         );
-        setSplitHistoryTop(appHeaderOffset);
+        setSplitHistoryTop(Math.max(appHeaderOffset, changeSetTop));
         return;
       }
       const firstRect = firstFileHeader.getBoundingClientRect();
@@ -705,7 +716,7 @@ export function ReviewProvider(props: ReviewProviderProps): JSX.Element {
   }
 
   function scheduleSplitHistoryGeometry(event?: Event): void {
-    if (props.view !== "split") {
+    if (props.historyHost !== "fixed") {
       return;
     }
     if (event?.type === "scroll") {
@@ -735,7 +746,7 @@ export function ReviewProvider(props: ReviewProviderProps): JSX.Element {
     stickyBandObserver?.disconnect();
     stickyBandObserver = null;
     stickyBandHeaders.clear();
-    if (props.view !== "split" || splitHistoryGeometryFailed) {
+    if (props.historyHost !== "fixed" || splitHistoryGeometryFailed) {
       return;
     }
     const sample = firstFileHeader;
@@ -769,11 +780,11 @@ export function ReviewProvider(props: ReviewProviderProps): JSX.Element {
     fileHeaders.forEach((header) => stickyBandObserver?.observe(header));
   }
 
-  // Tracks only `props.view`. Split layout needs DOM observers because header
+  // Tracks only `props.historyHost`. The fixed host needs DOM observers because header
   // sizes and viewport position change outside Solid state. Each rerun and
   // disposal tears down the frame, observers and window listeners first.
   createEffect(() => {
-    if (props.view !== "split") {
+    if (props.historyHost !== "fixed") {
       setSplitHistoryTop(null);
       return;
     }
@@ -1380,7 +1391,7 @@ export function ReviewProvider(props: ReviewProviderProps): JSX.Element {
             profile={props.profile}
             acceptedActivities={acceptedActivities}
             onAcceptedActivity={recordAcceptedActivity}
-            view={props.view}
+            historyHost={props.historyHost}
             historyOpen={props.historyOpen}
             onHistoryOpenChange={props.onHistoryOpenChange}
             inlineHistoryTarget={props.inlineHistoryTarget}

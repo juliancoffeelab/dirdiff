@@ -18,7 +18,7 @@ import {
   type ReviewFilePair,
   type TextKindPayload,
 } from "../../api/api";
-import type { DiffViewMode } from "../App";
+import type { DiffViewMode } from "../view";
 
 import { ImageBayView } from "./grids/image/ImageBayView";
 import { TextDiffGrid } from "./grids/text/TextDiffGrid";
@@ -431,6 +431,24 @@ function TextBayView(props: {
           viewMode={props.view}
           aggressiveFolds={props.aggressiveFolds}
           linePins={props.linePins}
+          header
+          onMoveClick={async (side, line, abortSignal) => {
+            const result = await navigation.navigate({
+              kind: "line",
+              fileIndex: props.fileIndex,
+              target: {
+                file: props.reviewFile,
+                bay: { bay_key: bayKey },
+                side,
+                line: String(line),
+              },
+              abortSignal,
+            });
+            assert(
+              result.state !== "missing",
+              "Move counterpart is absent from its source bay.",
+            );
+          }}
           onGrid={(mounted) => {
             grid = mounted;
           }}

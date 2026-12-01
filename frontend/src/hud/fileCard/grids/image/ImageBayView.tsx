@@ -14,7 +14,7 @@ import {
   type MediaRef,
   type ReviewFilePair,
 } from "../../../../api/api";
-import type { DiffViewMode } from "../../../App";
+import type { DiffViewMode } from "../../../view";
 import type { LinePins } from "../../../linePins";
 import { useNavigation } from "../../../navigation";
 import { assert } from "../../../../utils";

@@ -27,7 +27,6 @@ import {
 } from "../../api/api";
 import { ErrorPanel, RetryButton, useToasts } from "../../comp/Toasts";
 import { assert, expect } from "../../utils";
-import type { DiffViewMode } from "../App";
 import type { StoredProfile } from "../Profile";
 import { createThreadDiscussion } from "./discussion";
 import { useReviewDrafts, type NewThreadDraft } from "./drafts";
@@ -35,12 +34,16 @@ import { ThreadCard } from "./threadViews";
 
 const NO_THREADS: readonly ReviewThreadEntry[] = [];
 
+// Where the closed toggle sits: the inline rail's portal, or the fixed host
+// under the active registered header.
+export type HistoryHost = "inline" | "fixed";
+
 type ReviewHistoryProps = {
   snapshotId: ReviewId;
   profile: StoredProfile | null;
   acceptedActivities: Accessor<readonly AcceptedReviewActivity[]>;
   onAcceptedActivity(activity: AcceptedReviewActivity): void;
-  view: DiffViewMode;
+  historyHost: HistoryHost;
   historyOpen: boolean;
   onHistoryOpenChange(open: boolean): void;
   inlineHistoryTarget: Accessor<HTMLElement | null>;
@@ -345,7 +348,9 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
   return (
     <>
       <Show
-        when={props.view === "inline" ? props.inlineHistoryTarget() : null}
+        when={
+          props.historyHost === "inline" ? props.inlineHistoryTarget() : null
+        }
         keyed
       >
         {(slot) => (
@@ -361,7 +366,8 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
           hidden={
             props.historyOpen
               ? changeSetTop() === null
-              : props.view === "split" && props.splitHistoryTop() === null
+              : props.historyHost === "fixed" &&
+                props.splitHistoryTop() === null
           }
           style={{
             "--review-history-top":
@@ -376,7 +382,7 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
             host's review-history-open class swaps which one displays, so
             closing History cannot destroy per-Thread state, warmed heights,
             or the scroller. */}
-          <Show when={props.view === "split"}>{toggle()}</Show>
+          <Show when={props.historyHost === "fixed"}>{toggle()}</Show>
           {focusSentinel()}
           <div
             class="review-history-scroll"

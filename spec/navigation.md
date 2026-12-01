@@ -73,6 +73,9 @@ scrolling. A private guard gates it; programmatic navigation stops the guard.
 Eligible scroll events coalesce into at most one `scrollFollow()` per animation
 frame, and a guard stop before the frame cancels it.
 
+Scroll-follow exists only while a File lane is mounted; the Structure view
+mounts none, so scroll-follow never runs there.
+
 Open History locks the document's scroller (see `comments.md`), so
 scroll-follow cannot fire under it and has no pause of its own.
 

@@ -27,6 +27,7 @@ import {
   storedHunkTarget,
   useNavigation,
 } from "../navigation";
+import { useHudView } from "../view";
 
 type GlobalSelectedHunk = {
   position: HunkPosition;
@@ -275,6 +276,7 @@ type HintHudProps = {
 
 function HintHud(props: HintHudProps): JSX.Element {
   const navigation = useNavigation();
+  const view = useHudView();
   const toast = useToasts();
   return (
     <nav class="hint-hud" aria-label="Hunk navigation">
@@ -288,6 +290,7 @@ function HintHud(props: HintHudProps): JSX.Element {
             )
         }
         title="Next hunk (n)"
+        disabled={view() === "structure"}
       >
         Next <kbd>n</kbd>
       </button>
@@ -301,6 +304,7 @@ function HintHud(props: HintHudProps): JSX.Element {
             )
         }
         title="Previous hunk (N)"
+        disabled={view() === "structure"}
       >
         Prev <kbd>N</kbd>
       </button>

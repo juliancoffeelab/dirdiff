@@ -158,6 +158,8 @@ test.each(
             throw new Error("Unexpected pin restoration");
           },
         }}
+        header
+        onMoveClick={() => Promise.reject(new Error("Unexpected move click"))}
         onGrid={() => {}}
       />
     ));

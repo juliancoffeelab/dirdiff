@@ -1,16 +1,10 @@
-import {
-  Show,
-  createMemo,
-  createSignal,
-  createUniqueId,
-  type JSX,
-} from "solid-js";
+import { Show, createMemo, createSignal, type JSX } from "solid-js";
 import {
   createMutation,
   createQuery,
   useQueryClient,
 } from "@tanstack/solid-query";
-import { SlidersHorizontal, Trash2 } from "lucide-solid";
+import { Trash2 } from "lucide-solid";
 import {
   api,
   type DiffEngine,
@@ -25,10 +19,11 @@ import {
 } from "../api/api";
 import { Checkbox } from "../comp/Checkbox";
 import { Select, type SelectOption } from "../comp/Select";
+import { OptionsPopover } from "../comp/OptionsPopover";
 import { ErrorPopover } from "../comp/Toasts";
 import { assert, expect } from "../utils";
 import { Profile, type StoredProfile } from "./Profile";
-import type { DiffViewMode } from "./App";
+import type { HudView } from "./view";
 
 const engineLabels: Record<DiffEngine, string> = {
   git: "Git",
@@ -171,9 +166,10 @@ const gumtreeMatchers: readonly SelectOption[] = [
   },
 ];
 
-const viewLabels: Record<DiffViewMode, string> = {
+const viewLabels: Record<HudView, string> = {
   split: "Split",
   inline: "Inline",
+  structure: "Structure",
 };
 
 type AppHeaderProps = {
@@ -181,13 +177,13 @@ type AppHeaderProps = {
   selectedProfile: StoredProfile | null;
   selectedRepoId: ProjectId | null;
   engine: DiffEngine;
-  view: DiffViewMode;
+  view: HudView;
   onProfileSelected: (profile: StoredProfile) => void;
   onProfileForgotten: () => void;
   onRepoSelected: (projectId: ProjectId) => void;
   onRepoRemoved: (projectId: ProjectId) => void;
   onEngineSelected: (engine: DiffEngine) => void;
-  onViewSelected: (view: DiffViewMode) => void;
+  onViewSelected: (view: HudView) => void;
   onChangeSetStatusTarget: (element: HTMLDivElement) => void;
   onChangeSetSummaryTarget: (element: HTMLDivElement) => void;
   onEngineOptionsToggle: (toggle: () => void) => void;
@@ -328,13 +324,20 @@ export function AppHeader(props: AppHeaderProps): JSX.Element {
                   label: viewLabels.inline,
                   description: null,
                 },
+                {
+                  value: "structure",
+                  label: viewLabels.structure,
+                  description: null,
+                },
               ]}
               selectedValue={props.view}
               disabled={false}
               onOpen={null}
               onChange={(value) => {
                 assert(
-                  value === "split" || value === "inline",
+                  value === "split" ||
+                    value === "inline" ||
+                    value === "structure",
                   `Unsupported diff view: ${value}.`,
                 );
                 props.onViewSelected(value);
@@ -513,7 +516,6 @@ type EngineOptionsProps = {
 };
 
 function EngineOptions(props: EngineOptionsProps): JSX.Element {
-  const optionsId = createUniqueId();
   const queryClient = useQueryClient();
 
   const preferences = createQuery(() =>
@@ -530,20 +532,6 @@ function EngineOptions(props: EngineOptionsProps): JSX.Element {
       props.engine === "gumtree"
     );
   }
-
-  let trigger!: HTMLButtonElement;
-
-  function togglePopover(): void {
-    const popup = expect(
-      document.getElementById(optionsId),
-      "The options trigger requires its mounted popover.",
-    );
-    const button = trigger.getBoundingClientRect();
-    popup.style.top = `${button.bottom + 4}px`;
-    popup.style.left = `${button.left}px`;
-    popup.togglePopover();
-  }
-  props.registerToggle(togglePopover);
 
   function busy(): boolean {
     return (
@@ -579,329 +567,295 @@ function EngineOptions(props: EngineOptionsProps): JSX.Element {
   }
 
   return (
-    <div class="engine-options-menu">
-      <button
-        ref={trigger}
-        type="button"
-        class="engine-options-trigger"
-        aria-label={`${engineLabels[props.engine]} engine options`}
-        title={`${engineLabels[props.engine]} options (o)`}
-        onClick={togglePopover}
-      >
-        <SlidersHorizontal
-          class="engine-options-trigger-icon"
-          aria-hidden="true"
-        />
-        <Show when={hasOptions()}>
-          <span
-            class="engine-options-badge"
-            aria-label="Engine options available"
-          />
-        </Show>
-      </button>
-      <div
-        popover="auto"
-        id={optionsId}
-        class="engine-options-popover"
-        role="region"
-        aria-label={`${engineLabels[props.engine]} options`}
-      >
-        <div class="engine-options-popover-header">
-          <SlidersHorizontal
-            class="engine-options-popover-icon"
-            aria-hidden="true"
-          />
-          <div class="engine-options-popover-copy">
-            <strong>{engineLabels[props.engine]}</strong>
-            <span>Engine options</span>
+    <OptionsPopover
+      name={engineLabels[props.engine]}
+      subtitle="Engine options"
+      triggerLabel={`${engineLabels[props.engine]} engine options`}
+      tooltip={`${engineLabels[props.engine]} options (o)`}
+      badgeLabel={hasOptions() ? "Engine options available" : null}
+      registerToggle={props.registerToggle}
+    >
+      <Show
+        when={hasOptions()}
+        fallback={
+          <div class="engine-options-empty-message">
+            No options implemented for this engine
           </div>
-        </div>
-        <div class="engine-options-popover-divider" />
-        <Show
-          when={hasOptions()}
-          fallback={
-            <div class="engine-options-empty-message">
-              No options implemented for this engine
+        }
+      >
+        <Show when={preferences.isPending}>
+          <div class="engine-options-message">Loading options...</div>
+        </Show>
+        <Show when={preferences.error} keyed>
+          {(error) => (
+            <div class="engine-options-error-block">
+              <ErrorPopover
+                title="Failed to load preferences"
+                error={error}
+                onRetry={() => void preferences.refetch()}
+                trigger={<span>Failed to load preferences</span>}
+                triggerClass="compact-error-trigger"
+                triggerLabel="Show preferences error"
+              />
             </div>
-          }
-        >
-          <Show when={preferences.isPending}>
-            <div class="engine-options-message">Loading options...</div>
-          </Show>
-          <Show when={preferences.error} keyed>
-            {(error) => (
-              <div class="engine-options-error-block">
-                <ErrorPopover
-                  title="Failed to load preferences"
-                  error={error}
-                  onRetry={() => void preferences.refetch()}
-                  trigger={<span>Failed to load preferences</span>}
-                  triggerClass="compact-error-trigger"
-                  triggerLabel="Show preferences error"
-                />
-              </div>
-            )}
-          </Show>
-          <Show when={preferences.data}>
-            {(prefs) => (
-              <div class="engine-options-content">
-                <Show when={props.engine === "git"}>
-                  <div class="engine-options-section">
-                    <Select
-                      class="engine-options-select"
-                      label="Algorithm"
-                      valueLabel={
-                        expect(
-                          gitAlgorithms.find(
-                            (algo) => algo.value === prefs().git_algorithm,
-                          ),
-                          "Loaded preferences name a known Git algorithm.",
-                        ).label
-                      }
-                      options={gitAlgorithms}
-                      selectedValue={prefs().git_algorithm}
-                      disabled={busy()}
-                      onOpen={null}
-                      onChange={(value) =>
-                        save({ gitAlgorithm: GitAlgorithmSchema.parse(value) })
-                      }
-                      optionAction={null}
-                    />
-                  </div>
-                  <div class="engine-options-popover-divider" />
-                  <div class="engine-options-section">
-                    <Checkbox
-                      class="engine-options-checkbox"
-                      label="Word diff"
-                      description={
-                        <>
-                          Highlight changed words (
-                          <code>--word-diff=porcelain</code>). Git does not emit
-                          moved-line colors in this mode.
-                        </>
-                      }
-                      checked={prefs().git_word_diff}
-                      busy={busy()}
-                      onToggle={(next) => save({ gitWordDiff: next })}
-                    />
-                    <Select
-                      class="engine-options-select"
-                      label="Word boundary"
-                      valueLabel={prefs().git_word_boundary}
-                      options={gitWordBoundaryModes}
-                      selectedValue={prefs().git_word_boundary}
-                      // Git consults the boundary only while splitting words.
-                      // The value persists and applies once Word diff is on.
-                      disabled={busy() || !prefs().git_word_diff}
-                      onOpen={null}
-                      onChange={(value) =>
-                        save({
-                          gitWordBoundary:
-                            GitWordBoundaryModeSchema.parse(value),
-                        })
-                      }
-                      optionAction={null}
-                    />
-                    <label class="engine-options-input">
-                      <span class="ui-select-label">Regex</span>
-                      {/* Uncontrolled on purpose: preferences hold the saved
+          )}
+        </Show>
+        <Show when={preferences.data}>
+          {(prefs) => (
+            <div class="engine-options-content">
+              <Show when={props.engine === "git"}>
+                <div class="engine-options-section">
+                  <Select
+                    class="engine-options-select"
+                    label="Algorithm"
+                    valueLabel={
+                      expect(
+                        gitAlgorithms.find(
+                          (algo) => algo.value === prefs().git_algorithm,
+                        ),
+                        "Loaded preferences name a known Git algorithm.",
+                      ).label
+                    }
+                    options={gitAlgorithms}
+                    selectedValue={prefs().git_algorithm}
+                    disabled={busy()}
+                    onOpen={null}
+                    onChange={(value) =>
+                      save({ gitAlgorithm: GitAlgorithmSchema.parse(value) })
+                    }
+                    optionAction={null}
+                  />
+                </div>
+                <div class="ui-options-popover-divider" />
+                <div class="engine-options-section">
+                  <Checkbox
+                    class="engine-options-checkbox"
+                    label="Word diff"
+                    description={
+                      <>
+                        Highlight changed words (
+                        <code>--word-diff=porcelain</code>). Git does not emit
+                        moved-line colors in this mode.
+                      </>
+                    }
+                    checked={prefs().git_word_diff}
+                    busy={busy()}
+                    onToggle={(next) => save({ gitWordDiff: next })}
+                  />
+                  <Select
+                    class="engine-options-select"
+                    label="Word boundary"
+                    valueLabel={prefs().git_word_boundary}
+                    options={gitWordBoundaryModes}
+                    selectedValue={prefs().git_word_boundary}
+                    // Git consults the boundary only while splitting words.
+                    // The value persists and applies once Word diff is on.
+                    disabled={busy() || !prefs().git_word_diff}
+                    onOpen={null}
+                    onChange={(value) =>
+                      save({
+                        gitWordBoundary: GitWordBoundaryModeSchema.parse(value),
+                      })
+                    }
+                    optionAction={null}
+                  />
+                  <label class="engine-options-input">
+                    <span class="ui-select-label">Regex</span>
+                    {/* Uncontrolled on purpose: preferences hold the saved
                           pattern and the element holds the text being typed.
                           Enter or leaving the field saves it, an empty field
                           as null. The browser never compiles it. */}
-                      <input
-                        type="text"
-                        spellcheck={false}
-                        autocomplete="off"
-                        placeholder="[^[:space:]]+"
-                        value={prefs().git_word_diff_regex ?? ""}
-                        disabled={
-                          busy() ||
-                          !prefs().git_word_diff ||
-                          prefs().git_word_boundary !== "custom"
-                        }
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            event.currentTarget.blur();
-                          }
-                        }}
-                        onBlur={(event) => {
-                          const text = event.currentTarget.value;
-                          const regex = text === "" ? null : text;
-                          if (regex !== prefs().git_word_diff_regex) {
-                            save({ gitWordDiffRegex: regex });
-                          }
-                        }}
-                      />
-                    </label>
-                    <Show when={!prefs().git_word_diff}>
-                      <span class="engine-options-inactive-note">
-                        Word boundary is inactive while Word diff is off.
-                      </span>
-                    </Show>
-                    <Show
-                      when={
-                        prefs().git_word_diff &&
-                        prefs().git_word_boundary !== "custom"
-                      }
-                    >
-                      <span class="engine-options-inactive-note">
-                        Regex is inactive while Word boundary is not Custom.
-                      </span>
-                    </Show>
-                  </div>
-                  <div class="engine-options-popover-divider" />
-                  <div class="engine-options-section">
-                    <Select
-                      class="engine-options-select"
-                      label="Moved code"
-                      valueLabel={prefs().git_color_moved}
-                      options={gitColorMovedModes}
-                      selectedValue={prefs().git_color_moved}
-                      // Git suppresses moved-line colors in word-diff mode. The
-                      // value persists and applies again once Word diff is off.
-                      disabled={busy() || prefs().git_word_diff}
-                      onOpen={null}
-                      onChange={(value) =>
-                        save({
-                          gitColorMoved: GitColorMovedSchema.parse(value),
-                        })
-                      }
-                      optionAction={null}
-                    />
-                    <Select
-                      class="engine-options-select"
-                      label="Move whitespace"
-                      valueLabel={prefs().git_color_moved_ws}
-                      options={gitColorMovedWsModes}
-                      selectedValue={prefs().git_color_moved_ws}
-                      // Git ignores this flag without move detection, and word
-                      // diff disables move detection. The value persists.
+                    <input
+                      type="text"
+                      spellcheck={false}
+                      autocomplete="off"
+                      placeholder="[^[:space:]]+"
+                      value={prefs().git_word_diff_regex ?? ""}
                       disabled={
                         busy() ||
-                        prefs().git_word_diff ||
-                        prefs().git_color_moved === "no"
+                        !prefs().git_word_diff ||
+                        prefs().git_word_boundary !== "custom"
                       }
-                      onOpen={null}
-                      onChange={(value) =>
-                        save({
-                          gitColorMovedWs: GitColorMovedWsSchema.parse(value),
-                        })
-                      }
-                      optionAction={null}
-                    />
-                    <Show when={prefs().git_word_diff}>
-                      <span class="engine-options-inactive-note">
-                        Moved code is inactive while Word diff is on.
-                      </span>
-                    </Show>
-                    <Show
-                      when={
-                        !prefs().git_word_diff &&
-                        prefs().git_color_moved === "no"
-                      }
-                    >
-                      <span class="engine-options-inactive-note">
-                        Move whitespace is inactive while Moved code is no.
-                      </span>
-                    </Show>
-                  </div>
-                  <div class="engine-options-popover-divider" />
-                  <div class="engine-options-section">
-                    <Checkbox
-                      class="engine-options-checkbox"
-                      label="Ignore space changes"
-                      description={
-                        <>
-                          Ignore amount of whitespace and trailing space
-                          differences (<code>--ignore-space-change</code>).
-                        </>
-                      }
-                      checked={prefs().git_ignore_space_change}
-                      busy={busy()}
-                      onToggle={(next) => save({ gitIgnoreSpaceChange: next })}
-                    />
-                  </div>
-                </Show>
-                <Show when={props.engine === "difftastic"}>
-                  <div class="engine-options-section">
-                    <Checkbox
-                      class="engine-options-checkbox"
-                      label="Ignore comments"
-                      description={
-                        <>
-                          Exclude comments from change detection (
-                          <code>--ignore-comments</code>).
-                        </>
-                      }
-                      checked={prefs().difftastic_ignore_comments}
-                      busy={busy()}
-                      onToggle={(next) =>
-                        save({ difftasticIgnoreComments: next })
-                      }
-                    />
-                  </div>
-                </Show>
-                <Show when={props.engine === "gumtree"}>
-                  <div class="engine-options-section">
-                    <Select
-                      class="engine-options-select"
-                      label="Matcher"
-                      valueLabel={
-                        expect(
-                          gumtreeMatchers.find(
-                            (matcher) =>
-                              matcher.value === prefs().gumtree_matcher,
-                          ),
-                          "Loaded preferences name a known GumTree matcher.",
-                        ).label
-                      }
-                      options={gumtreeMatchers}
-                      selectedValue={prefs().gumtree_matcher}
-                      disabled={busy()}
-                      onOpen={null}
-                      onChange={(value) =>
-                        save({
-                          gumtreeMatcher: GumTreeMatcherSchema.parse(value),
-                        })
-                      }
-                      optionAction={null}
-                    />
-                  </div>
-                </Show>
-                <Show
-                  when={
-                    savePreferences.variables?.profileId ===
-                      (props.selectedProfile?.id ?? null) &&
-                    savePreferences.error
-                  }
-                  keyed
-                >
-                  {(saveError) => (
-                    <div class="engine-options-error-block">
-                      <ErrorPopover
-                        title="Failed to save preferences"
-                        error={saveError}
-                        onRetry={() =>
-                          savePreferences.mutate(
-                            expect(
-                              savePreferences.variables,
-                              "Retrying a save requires its original preferences.",
-                            ),
-                          )
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          event.currentTarget.blur();
                         }
-                        trigger={<span>Failed to save preferences</span>}
-                        triggerClass="compact-error-trigger"
-                        triggerLabel="Show save error"
-                      />
-                    </div>
-                  )}
-                </Show>
-              </div>
-            )}
-          </Show>
+                      }}
+                      onBlur={(event) => {
+                        const text = event.currentTarget.value;
+                        const regex = text === "" ? null : text;
+                        if (regex !== prefs().git_word_diff_regex) {
+                          save({ gitWordDiffRegex: regex });
+                        }
+                      }}
+                    />
+                  </label>
+                  <Show when={!prefs().git_word_diff}>
+                    <span class="engine-options-inactive-note">
+                      Word boundary is inactive while Word diff is off.
+                    </span>
+                  </Show>
+                  <Show
+                    when={
+                      prefs().git_word_diff &&
+                      prefs().git_word_boundary !== "custom"
+                    }
+                  >
+                    <span class="engine-options-inactive-note">
+                      Regex is inactive while Word boundary is not Custom.
+                    </span>
+                  </Show>
+                </div>
+                <div class="ui-options-popover-divider" />
+                <div class="engine-options-section">
+                  <Select
+                    class="engine-options-select"
+                    label="Moved code"
+                    valueLabel={prefs().git_color_moved}
+                    options={gitColorMovedModes}
+                    selectedValue={prefs().git_color_moved}
+                    // Git suppresses moved-line colors in word-diff mode. The
+                    // value persists and applies again once Word diff is off.
+                    disabled={busy() || prefs().git_word_diff}
+                    onOpen={null}
+                    onChange={(value) =>
+                      save({
+                        gitColorMoved: GitColorMovedSchema.parse(value),
+                      })
+                    }
+                    optionAction={null}
+                  />
+                  <Select
+                    class="engine-options-select"
+                    label="Move whitespace"
+                    valueLabel={prefs().git_color_moved_ws}
+                    options={gitColorMovedWsModes}
+                    selectedValue={prefs().git_color_moved_ws}
+                    // Git ignores this flag without move detection, and word
+                    // diff disables move detection. The value persists.
+                    disabled={
+                      busy() ||
+                      prefs().git_word_diff ||
+                      prefs().git_color_moved === "no"
+                    }
+                    onOpen={null}
+                    onChange={(value) =>
+                      save({
+                        gitColorMovedWs: GitColorMovedWsSchema.parse(value),
+                      })
+                    }
+                    optionAction={null}
+                  />
+                  <Show when={prefs().git_word_diff}>
+                    <span class="engine-options-inactive-note">
+                      Moved code is inactive while Word diff is on.
+                    </span>
+                  </Show>
+                  <Show
+                    when={
+                      !prefs().git_word_diff && prefs().git_color_moved === "no"
+                    }
+                  >
+                    <span class="engine-options-inactive-note">
+                      Move whitespace is inactive while Moved code is no.
+                    </span>
+                  </Show>
+                </div>
+                <div class="ui-options-popover-divider" />
+                <div class="engine-options-section">
+                  <Checkbox
+                    class="engine-options-checkbox"
+                    label="Ignore space changes"
+                    description={
+                      <>
+                        Ignore amount of whitespace and trailing space
+                        differences (<code>--ignore-space-change</code>).
+                      </>
+                    }
+                    checked={prefs().git_ignore_space_change}
+                    busy={busy()}
+                    onToggle={(next) => save({ gitIgnoreSpaceChange: next })}
+                  />
+                </div>
+              </Show>
+              <Show when={props.engine === "difftastic"}>
+                <div class="engine-options-section">
+                  <Checkbox
+                    class="engine-options-checkbox"
+                    label="Ignore comments"
+                    description={
+                      <>
+                        Exclude comments from change detection (
+                        <code>--ignore-comments</code>).
+                      </>
+                    }
+                    checked={prefs().difftastic_ignore_comments}
+                    busy={busy()}
+                    onToggle={(next) =>
+                      save({ difftasticIgnoreComments: next })
+                    }
+                  />
+                </div>
+              </Show>
+              <Show when={props.engine === "gumtree"}>
+                <div class="engine-options-section">
+                  <Select
+                    class="engine-options-select"
+                    label="Matcher"
+                    valueLabel={
+                      expect(
+                        gumtreeMatchers.find(
+                          (matcher) =>
+                            matcher.value === prefs().gumtree_matcher,
+                        ),
+                        "Loaded preferences name a known GumTree matcher.",
+                      ).label
+                    }
+                    options={gumtreeMatchers}
+                    selectedValue={prefs().gumtree_matcher}
+                    disabled={busy()}
+                    onOpen={null}
+                    onChange={(value) =>
+                      save({
+                        gumtreeMatcher: GumTreeMatcherSchema.parse(value),
+                      })
+                    }
+                    optionAction={null}
+                  />
+                </div>
+              </Show>
+              <Show
+                when={
+                  savePreferences.variables?.profileId ===
+                    (props.selectedProfile?.id ?? null) && savePreferences.error
+                }
+                keyed
+              >
+                {(saveError) => (
+                  <div class="engine-options-error-block">
+                    <ErrorPopover
+                      title="Failed to save preferences"
+                      error={saveError}
+                      onRetry={() =>
+                        savePreferences.mutate(
+                          expect(
+                            savePreferences.variables,
+                            "Retrying a save requires its original preferences.",
+                          ),
+                        )
+                      }
+                      trigger={<span>Failed to save preferences</span>}
+                      triggerClass="compact-error-trigger"
+                      triggerLabel="Show save error"
+                    />
+                  </div>
+                )}
+              </Show>
+            </div>
+          )}
         </Show>
-      </div>
-    </div>
+      </Show>
+    </OptionsPopover>
   );
 }

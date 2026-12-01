@@ -14,8 +14,7 @@ import { assert, expect } from "../utils";
 import { AppHeader, type AppHeaderOutlets } from "./AppHeader";
 import { loadStoredProfile, type StoredProfile } from "./Profile";
 import { TabStrip, Tabs, type TabId } from "./Tabs";
-
-export type DiffViewMode = "split" | "inline";
+import { HudViewContext, type HudView } from "./view";
 
 type RepoSelection =
   | {
@@ -30,7 +29,7 @@ type WorkspaceState = {
   activeTab: TabId;
   repo: RepoSelection;
   engine: DiffEngine;
-  view: DiffViewMode;
+  view: HudView;
   fileTreeOpen: boolean;
   debugHudOpen: boolean;
 };
@@ -81,14 +80,14 @@ function initialEngine(search: URLSearchParams): DiffEngine {
   return DiffEngineSchema.parse(engine);
 }
 
-function initialView(search: URLSearchParams): DiffViewMode {
+function initialView(search: URLSearchParams): HudView {
   const view = search.get("view");
   if (view === null) {
     assert(search.size === 0, "A nonempty workspace URL requires view.");
     return "inline";
   }
   assert(
-    view === "inline" || view === "split",
+    view === "inline" || view === "split" || view === "structure",
     `Unsupported URL diff view: ${view}.`,
   );
   return view;
@@ -112,7 +111,7 @@ function resetSearch(
   repoId: ProjectId | null,
   tab: TabId,
   engine: DiffEngine,
-  view: DiffViewMode,
+  view: HudView,
 ): URLSearchParams {
   const search = new URLSearchParams();
   if (repoId !== null) {
@@ -365,7 +364,7 @@ function Workspace(props: WorkspaceProps): JSX.Element {
     replaceSearch(search);
   }
 
-  function selectView(view: DiffViewMode): void {
+  function selectView(view: HudView): void {
     setWorkspace("view", view);
     const search = new URLSearchParams(window.location.search);
     search.set("view", view);
@@ -452,29 +451,35 @@ function Workspace(props: WorkspaceProps): JSX.Element {
       />
       <section class="controls">
         <TabStrip active={workspace.activeTab} onSelect={selectTab} />
-        <Tabs
-          active={workspace.activeTab}
-          repoId={selectedRepoId()}
-          engine={workspace.engine}
-          view={workspace.view}
-          fileTreeOpen={workspace.fileTreeOpen}
-          debugHudOpen={workspace.debugHudOpen}
-          selectedProfile={props.selectedProfile}
-          appHeaderOutlets={appHeaderOutlets}
-          metadataTarget={metadataTarget()}
-          onRepoSelected={selectRepo}
-          onHeadSelected={selectHead}
-          onRefsSelected={selectRefs}
-          onBranchReviewSelected={selectBranchReview}
-          onPresetSelected={selectPreset}
-          onPullRequestSelected={selectPreparedPullRequest}
-          onPullRequestPrepared={applyPreparedPullRequest}
-          onToggleView={() => {
-            selectView(workspace.view === "inline" ? "split" : "inline");
-          }}
-          onFileTreeOpenChange={(open) => setWorkspace("fileTreeOpen", open)}
-          onDebugHudOpenChange={(open) => setWorkspace("debugHudOpen", open)}
-        />
+        <HudViewContext.Provider value={() => workspace.view}>
+          <Tabs
+            active={workspace.activeTab}
+            repoId={selectedRepoId()}
+            engine={workspace.engine}
+            view={workspace.view}
+            fileTreeOpen={workspace.fileTreeOpen}
+            debugHudOpen={workspace.debugHudOpen}
+            selectedProfile={props.selectedProfile}
+            appHeaderOutlets={appHeaderOutlets}
+            metadataTarget={metadataTarget()}
+            onRepoSelected={selectRepo}
+            onHeadSelected={selectHead}
+            onRefsSelected={selectRefs}
+            onBranchReviewSelected={selectBranchReview}
+            onPresetSelected={selectPreset}
+            onPullRequestSelected={selectPreparedPullRequest}
+            onPullRequestPrepared={applyPreparedPullRequest}
+            onToggleView={() => {
+              // The Structure view has no split or inline lane to toggle.
+              if (workspace.view === "structure") {
+                return;
+              }
+              selectView(workspace.view === "inline" ? "split" : "inline");
+            }}
+            onFileTreeOpenChange={(open) => setWorkspace("fileTreeOpen", open)}
+            onDebugHudOpenChange={(open) => setWorkspace("debugHudOpen", open)}
+          />
+        </HudViewContext.Provider>
       </section>
     </main>
   );

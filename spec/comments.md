@@ -92,6 +92,8 @@ discussion that later reads cannot render.
   locked. A shell with no Snapshot has no History, cannot toggle it and is
   never inert; a failure inside the review boundary closes History before its
   panel shows.
+- History covers one change set area, the File lane's or the Structure
+  view's, and the open view starts at its top.
 - Open History never scrolls the document. What shows above the change set
   is a see-through gap at the start of History's own scroller, so scrolling
   History slides the panel over the Tab banner; the reading position is kept
@@ -118,6 +120,11 @@ discussion that later reads cannot render.
 - The History panel has one host for both code views and stays mounted while
   closed, so neither a view switch nor closing can destroy per-Thread UI
   state, warmed Thread heights, or the reading position.
+- Closed, History's toggle in the Split and Structure views sits under the
+  view's active registered header, or at the top of the change set when no
+  header is registered; it is never above the change set. File headers
+  register in Split, and the Structure graph's header registers as one. The
+  hotkey and the toggle open the same History.
 - Unexpected failures are contained around the Comment input, inline Thread
   panel, and History; the File lane is a sibling of that boundary and stays
   mounted. A line-marker failure disables only the affected grid's review

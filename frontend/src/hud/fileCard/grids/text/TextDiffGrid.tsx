@@ -11,12 +11,13 @@ import {
   type FoldHint,
   type ReviewFilePair,
 } from "../../../../api/api";
-import type { DiffViewMode } from "../../../App";
+import type { DiffViewMode } from "../../../view";
 import type { LinePins } from "../../../linePins";
 import { useNavigation } from "../../../navigation";
 import { presentError, useToasts } from "../../../../comp/Toasts";
 import { useReview } from "../../../review/Review";
 import { createTextGrid, type TextGrid } from "./textGrid";
+import type { Side } from "./rowDom";
 
 export function TextDiffGrid(props: {
   reviewFile: ReviewFilePair;
@@ -31,6 +32,13 @@ export function TextDiffGrid(props: {
   viewMode: DiffViewMode;
   aggressiveFolds: boolean;
   linePins: LinePins;
+  // A caller showing several grids as one diff draws the header once.
+  header: boolean;
+  onMoveClick: (
+    side: Side,
+    line: number,
+    abortSignal: AbortSignal,
+  ) => Promise<void>;
   // Receives the grid once its rows are mounted and null before they go.
   onGrid: (grid: TextGrid | null) => void;
 }) {
@@ -56,7 +64,8 @@ export function TextDiffGrid(props: {
       bayKey: props.bayKey,
       linePins: props.linePins,
       review,
-      navigate: navigation.navigate,
+      onMoveClick: (side, line, abortSignal) =>
+        props.onMoveClick(side, line, abortSignal),
       changeSetRoot: navigation.root,
       showError: toast.showError,
       onMarkerFailure: (error) => setMarkerFailure({ error }),
@@ -95,18 +104,20 @@ export function TextDiffGrid(props: {
         "diff-grid-inline": props.viewMode === "inline",
       }}
     >
-      {props.viewMode === "inline" ? (
-        <InlineHeader
-          leftLabel={props.leftLabel}
-          rightLabel={props.rightLabel}
-          contentLabel={props.contentLabel}
-        />
-      ) : (
-        <SplitHeader
-          leftLabel={props.leftLabel}
-          rightLabel={props.rightLabel}
-        />
-      )}
+      <Show when={props.header}>
+        {props.viewMode === "inline" ? (
+          <InlineHeader
+            leftLabel={props.leftLabel}
+            rightLabel={props.rightLabel}
+            contentLabel={props.contentLabel}
+          />
+        ) : (
+          <SplitHeader
+            leftLabel={props.leftLabel}
+            rightLabel={props.rightLabel}
+          />
+        )}
+      </Show>
       {/* An empty text bay (an added or removed empty File, an empty cell)
           has no rows to show, so this strip says so where they would be. */}
       <Show when={props.rows.length === 0}>

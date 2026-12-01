@@ -38,7 +38,7 @@ import {
   UnexpectedErrorBoundary,
   useToasts,
 } from "../comp/Toasts";
-import type { DiffViewMode } from "./App";
+import type { HudView } from "./view";
 import type { AppHeaderOutlets, RepositoryState } from "./AppHeader";
 import { ChangeSet } from "./changeSet/ChangeSet";
 import type { StoredProfile } from "./Profile";
@@ -95,7 +95,7 @@ type TabsProps = {
   active: TabId;
   repoId: ProjectId | null;
   engine: DiffEngine;
-  view: DiffViewMode;
+  view: HudView;
   fileTreeOpen: boolean;
   debugHudOpen: boolean;
   selectedProfile: StoredProfile | null;
@@ -120,7 +120,7 @@ type TabProps = {
   active: boolean;
   repoId: ProjectId | null;
   engine: DiffEngine;
-  view: DiffViewMode;
+  view: HudView;
   fileTreeOpen: boolean;
   debugHudOpen: boolean;
   selectedProfile: StoredProfile | null;
@@ -136,7 +136,7 @@ type RepoTabProps = {
   active: boolean;
   projectId: ProjectId;
   engine: DiffEngine;
-  view: DiffViewMode;
+  view: HudView;
   fileTreeOpen: boolean;
   debugHudOpen: boolean;
   selectedProfile: StoredProfile | null;

@@ -64,7 +64,13 @@ delegation, and when chunks are laid out or warmed. It imports nothing from
 Solid. `TextDiffGrid` is
 its adapter: it creates the grid once its row host is mounted, hands it the
 rendering inputs and review markers from two effects, and disposes it with the
-host. The grid does not load files or select hunks.
+host. The grid does not load files or select hunks. The facade also exports
+the grid for the Structure view's item panel, which mounts one grid per run of
+an item's rows outside any card ([`structure.md`](structure.md)). The caller
+decides whether a grid draws its column header, and handles a move click by
+bringing the move's other end into view: a bay through Navigation's line
+navigation, asserting that the other end is in its bay. The grid cancels an
+unfinished jump and shows a rejection as a failed move navigation.
 
 - It has one persistent root and replaces its row children atomically when a
   rendering input other than review markers changes. Review marker changes only

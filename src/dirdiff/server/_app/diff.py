@@ -1,4 +1,5 @@
 import logging
+import tempfile
 from http import HTTPStatus
 from pathlib import Path
 from typing import (
@@ -66,7 +67,14 @@ from dirdiff.server.base import (
     PresetManifestSelection,
     preset_catalog_dirs,
 )
-from dirdiff.util import Nothing, Option, Some, maybe
+from dirdiff.structural_engines import (
+    Structure,
+    StructureEngineConfig,
+    StructureUnavailable,
+    derive_structure,
+    structure_engine,
+)
+from dirdiff.util import Err, Nothing, Ok, Option, Result, Some, catch, maybe
 
 __all__ = ["DiffRoutes"]
 
@@ -370,6 +378,11 @@ class FileDiffQuery(ApiModel):
     right_path: str | None = None
 
 
+class StructureQuery(ApiModel):
+    snapshot_id: str
+    engine: Json[StructureEngineConfig]
+
+
 class DiffRoutes:
     routes = ClassRoutes()
 
@@ -581,6 +594,97 @@ class DiffRoutes:
             ) from exc
 
         return LazyInfoResponse.model_validate(payload)
+
+    @routes.get(
+        "/api/structure",
+        responses={
+            HTTPStatus.BAD_REQUEST: {"model": ErrorResponse},
+            HTTPStatus.INTERNAL_SERVER_ERROR: {"model": ErrorResponse},
+        },
+        summary="Analyse the structure of a Snapshot with a structure engine",
+    )
+    def serve_structure(
+        self,
+        params: Annotated[StructureQuery, Query()],
+    ) -> Structure | StructureUnavailable:
+        """Analyse both complete side trees of one Snapshot with the chosen
+        structure engine and serve the structure dirdiff derives.
+
+        Analysis runs on every request; nothing is stored. A Snapshot whose
+        trees cannot be written, or whose analysis fails, is a normal answer,
+        `{kind: "unavailable", reason}` with status 200. An unknown Snapshot
+        id, and a Snapshot captured before trees were stored, is a bad
+        request.
+        """
+        try:
+            try:
+                snapshot_key = UUID(hex=params.snapshot_id)
+            except ValueError as exc:
+                raise DirdiffError(
+                    f"Unknown snapshot id: {params.snapshot_id}"
+                ) from exc
+            room = self.room_lord.find_room(snapshot_key)
+            analysed = self._structure(room, snapshot_key, params.engine)
+        except DirdiffError as exc:
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        except Exception as exc:
+            LOGGER.exception("Structure request crashed: %s", exc)
+            raise HTTPException(
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                detail="Internal server error.",
+            ) from exc
+
+        match analysed:
+            case Ok(value=structure):
+                return structure
+            case Err(error=error):
+                return StructureUnavailable(
+                    kind="unavailable", reason=str(error)
+                )
+
+    def _structure(
+        self,
+        room: Room,
+        snapshot_key: UUID,
+        config: StructureEngineConfig,
+    ) -> Result[Structure, DirdiffError]:
+        """The derived structure, or why no analysis could be made. A Snapshot
+        that cannot be analysed at all raises instead, before anything is
+        written.
+        """
+        files = list(room.manifested(snapshot_key))
+        match room.snapshot_tree(snapshot_key):
+            case Ok(value=tree):
+                pass
+            case Err(error=reason):
+                return Err(DirdiffError(reason))
+
+        @catch(DirdiffError)
+        def analyse() -> Structure:
+            with tempfile.TemporaryDirectory(prefix="dirdiff-trees-") as trees:
+                old_tree = Path(trees) / "old"
+                new_tree = Path(trees) / "new"
+                old_tree.mkdir()
+                new_tree.mkdir()
+                room.write_trees(snapshot_key, tree, old_tree, new_tree)
+                return derive_structure(
+                    structure_engine(config)(old_tree, new_tree),
+                    old_paths=frozenset(
+                        left.value.as_posix()
+                        for left, _right, _meta in files
+                        if Some.present(left)
+                    ),
+                    new_paths=frozenset(
+                        right.value.as_posix()
+                        for _left, right, _meta in files
+                        if Some.present(right)
+                    ),
+                )
+
+        return analyse()
 
     @routes.get(
         "/api/file-diff",

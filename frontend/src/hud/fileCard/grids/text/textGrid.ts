@@ -1,5 +1,5 @@
 import type { DiffRow, FoldHint, ReviewFilePair } from "../../../../api/api";
-import type { DiffViewMode } from "../../../App";
+import type { DiffViewMode } from "../../../view";
 import type { LinePins } from "../../../linePins";
 import type { Navigation } from "../../../navigation";
 import {
@@ -65,7 +65,13 @@ export function createTextGrid(context: {
   bayKey: string;
   linePins: LinePins;
   review: ReviewBinding;
-  navigate: Navigation["navigate"];
+  // Brings the other end of a clicked move into view; its rejection is shown
+  // as a failed move navigation.
+  onMoveClick(
+    side: Side,
+    line: number,
+    abortSignal: AbortSignal,
+  ): Promise<void>;
   changeSetRoot: Navigation["root"];
   showError(title: string, error: unknown): void;
   // Called once, with the first marker paint failure. Rows stay usable and
@@ -330,24 +336,12 @@ export function createTextGrid(context: {
       );
       moveNavigationAbort?.abort();
       moveNavigationAbort = new AbortController();
-      void context
-        .navigate({
-          kind: "line",
-          fileIndex: context.fileIndex,
-          target: {
-            file: context.reviewFile,
-            bay: { bay_key: context.bayKey },
-            side: move.side === "left" ? "right" : "left",
-            line: String(counterpart.startLine),
-          },
-          abortSignal: moveNavigationAbort.signal,
-        })
-        .then((result) => {
-          assert(
-            result.state !== "missing",
-            "Move counterpart is absent from its source bay.",
-          );
-        })
+      context
+        .onMoveClick(
+          move.side === "left" ? "right" : "left",
+          counterpart.startLine,
+          moveNavigationAbort.signal,
+        )
         .catch((error: unknown) =>
           context.showError("Move navigation failed", error),
         );

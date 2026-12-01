@@ -9,6 +9,11 @@
   `repoId` gate, so no repo-backed value exists without a repository.
 - `engine` is a file-rendering choice independent of `DiffParams`; it takes no
   part in manifest or Room identity. Workspace URLs store only the engine name.
+- `view` is the workspace's presentation: `split` and `inline` show the File
+  lane, `structure` replaces it with the Structure view
+  ([`structure.md`](structure.md)) under the same Snapshot and
+  `ReviewProvider`. Switching between `split` and `inline` keeps the mounted
+  lane; switching to or from `structure` mounts or disposes it.
 - `ChangeSetShell` observes no queries, stores no backend data, and never
   selects hunks, navigates, or owns file expansion.
 
