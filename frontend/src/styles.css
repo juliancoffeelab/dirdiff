@@ -1435,8 +1435,8 @@ h1 {
 }
 
 .delta.moved {
-  background: #f3e6fb;
-  color: #6f2c83;
+  background: #f6e5ff;
+  color: #a56abd;
 }
 
 .diff-workspace {
@@ -2980,7 +2980,7 @@ h1 {
 }
 
 .file-tree-line-stats .moved {
-  color: #6f2c83;
+  color: #a56abd;
 }
 
 /* A flex column, not a grid: grid track sizing measures every card again
@@ -3615,16 +3615,16 @@ h1 {
 
 /* Unpaired move groups select presentation only, never a counterpart. */
 .diff-row.move-old {
-  --move-background: #f0dcf7;
+  --move-background: #f5d9f0;
 }
 .diff-row.move-new {
-  --move-background: #d5eef6;
+  --move-background: #e0dbfa;
 }
 .diff-row.move-old.move-alternative {
-  --move-background: #e0dcfa;
+  --move-background: #e6c6ef;
 }
 .diff-row.move-new.move-alternative {
-  --move-background: #f3e6bd;
+  --move-background: #cfc4f2;
 }
 .diff-row.move-old .diff-side:not(.empty-side),
 .diff-row.move-new .diff-side:not(.empty-side),
@@ -5319,7 +5319,7 @@ h1 {
 }
 
 .structure-legend-count.renamed {
-  color: #264d82;
+  color: #3f6ba8;
 }
 
 .structure-legend-count.moved {
@@ -5387,7 +5387,7 @@ h1 {
 
 .structure-container.item.renamed,
 .structure-container.file.renamed {
-  stroke: #264d82;
+  stroke: #5f8ed0;
 }
 
 .structure-container.item.moved {
@@ -5444,8 +5444,8 @@ h1 {
 
 .structure-header.item.renamed rect,
 .structure-header.file.renamed rect {
-  fill: #e7eef8;
-  stroke: #264d82;
+  fill: #eef3fb;
+  stroke: #5f8ed0;
 }
 
 .structure-header.item.moved rect {
@@ -5501,7 +5501,7 @@ h1 {
 }
 
 .structure-count.renamed {
-  fill: #264d82;
+  fill: #3f6ba8;
 }
 
 .structure-count.moved {
@@ -5546,9 +5546,7 @@ h1 {
 }
 
 /* Box fill is the item's status colour, as in the File lane's deltas; a
-   changed File's collapsed box takes its File status colour. Renamed is
-   the FileTree's renamed blue (#5f8ed0) darkened, so its text reads as the
-   other statuses' does. */
+   changed File's collapsed box takes its File status colour. */
 .structure-box.added rect,
 .structure-block-box.file.added rect,
 .structure-legend-box.added {
@@ -5579,10 +5577,10 @@ h1 {
 .structure-box.renamed rect,
 .structure-block-box.file.renamed rect,
 .structure-legend-box.renamed {
-  fill: #e7eef8;
-  background: #e7eef8;
-  stroke: #264d82;
-  border-color: #264d82;
+  fill: #eef3fb;
+  background: #eef3fb;
+  stroke: #5f8ed0;
+  border-color: #5f8ed0;
 }
 
 .structure-box.moved rect,
@@ -5636,7 +5634,7 @@ h1 {
 }
 
 .structure-kind-icon.renamed {
-  color: #264d82;
+  color: #3f6ba8;
 }
 
 .structure-kind-icon.moved {
