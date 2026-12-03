@@ -661,6 +661,8 @@ class DiffRoutes:
                 pass
             case Err(error=reason):
                 return Err(DirdiffError(reason))
+        if len(files) == 0:
+            return Ok(Structure(kind="structure", items=[], relations=[]))
 
         @catch(DirdiffError)
         def analyse() -> Structure:
