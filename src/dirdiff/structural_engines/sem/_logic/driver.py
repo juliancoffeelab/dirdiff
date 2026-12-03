@@ -1,6 +1,14 @@
-"""sem diffs commits, so each call commits both trees into a private
-repository in a temporary directory, isolated from the user's git and sem
-configuration.
+"""sem diffs commits, so each call commits both trees, read in place, into a
+private repository in a temporary directory, isolated from the user's git and
+sem configuration. That repository has no files checked out: `sem diff` reads
+the commits only. sem quirk: it finds a repository only through a `.git`
+directory, never a `.git` file or Git's environment, and with a `.git` file it
+reports text Files as binary.
+
+`sem graph` runs in each tree itself, and honours every `.gitignore` above it
+and the enclosing repository, whose root its paths are relative to; nothing
+turns that off. So both trees must sit where neither exists, as in the system
+temporary directory.
 """
 
 from __future__ import annotations
@@ -110,10 +118,10 @@ def run_sem(old: Path, new: Path) -> SemOutput:
             "SEM_CLOUD": "0",
         }
 
-        def run(argv: list[str]) -> str:
+        def run(argv: list[str], cwd: Path = repo) -> str:
             done = subprocess.run(
                 argv,
-                cwd=repo,
+                cwd=cwd,
                 env=env,
                 capture_output=True,
                 text=True,
@@ -130,16 +138,10 @@ def run_sem(old: Path, new: Path) -> SemOutput:
             """Ignored paths are committed too, so the commit is exactly
             `tree`.
             """
-            for entry in repo.iterdir():
-                if entry.name == ".git":
-                    continue
-                if entry.is_dir() and not entry.is_symlink():
-                    shutil.rmtree(entry)
-                else:
-                    entry.unlink()
-            shutil.copytree(tree, repo, symlinks=True, dirs_exist_ok=True)
             git = [
                 git_executable(),
+                f"--git-dir={repo / '.git'}",
+                f"--work-tree={tree.resolve()}",
                 "-c",
                 "user.name=dirdiff",
                 "-c",
@@ -150,8 +152,8 @@ def run_sem(old: Path, new: Path) -> SemOutput:
             run([*git, "add", "-A", "-f"])
             run([*git, "commit", "-q", "--allow-empty", "-m", message])
 
-        def graph() -> SemGraph:
-            output = run([sem, *GRAPH_ARGS])
+        def graph(tree: Path) -> SemGraph:
+            output = run([sem, *GRAPH_ARGS], cwd=tree)
             try:
                 return _GRAPH.validate_json(output)
             except ValidationError as error:
@@ -162,9 +164,9 @@ def run_sem(old: Path, new: Path) -> SemOutput:
         version = run([sem, "--version"]).strip().removeprefix("sem ")
         run([git_executable(), "init", "-q"])
         commit(old, "old")
-        old_graph = graph()
         commit(new, "new")
-        new_graph = graph()
+        old_graph = graph(old)
+        new_graph = graph(new)
         try:
             diff = _DIFF.validate_json(run([sem, *DIFF_ARGS]))
         except ValidationError as error:
