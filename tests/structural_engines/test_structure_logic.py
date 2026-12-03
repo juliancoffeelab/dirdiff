@@ -3,14 +3,11 @@ from dirdiff.structural_engines import (
     Item,
     LineRange,
     Pair,
-    Provenance,
     Relation,
     derive_structure,
 )
 
 __all__: list[str] = []
-
-PROVENANCE = Provenance(tool="t", version="1", commands=(("t", "x"),))
 
 
 def test_rename_keeps_relations_unchanged_and_child_of_renamed_parent_unmoved() -> (
@@ -18,9 +15,7 @@ def test_rename_keeps_relations_unchanged_and_child_of_renamed_parent_unmoved() 
 ):
     analysis = Analysis(
         old_items=(
-            Item(
-                "a.py::A", "a.py", "A", "class", None, (LineRange(1, 4),), True
-            ),
+            Item("a.py::A", "a.py", "A", "class", None, (LineRange(1, 4),)),
             Item(
                 "a.py::A::m",
                 "a.py",
@@ -28,7 +23,6 @@ def test_rename_keeps_relations_unchanged_and_child_of_renamed_parent_unmoved() 
                 "function",
                 "a.py::A",
                 (LineRange(2, 3),),
-                True,
             ),
             Item(
                 "a.py::main",
@@ -37,13 +31,10 @@ def test_rename_keeps_relations_unchanged_and_child_of_renamed_parent_unmoved() 
                 "function",
                 None,
                 (LineRange(6, 7),),
-                True,
             ),
         ),
         new_items=(
-            Item(
-                "a.py::B", "a.py", "B", "class", None, (LineRange(1, 4),), True
-            ),
+            Item("a.py::B", "a.py", "B", "class", None, (LineRange(1, 4),)),
             Item(
                 "a.py::B::m",
                 "a.py",
@@ -51,7 +42,6 @@ def test_rename_keeps_relations_unchanged_and_child_of_renamed_parent_unmoved() 
                 "function",
                 "a.py::B",
                 (LineRange(2, 3),),
-                True,
             ),
             Item(
                 "a.py::main",
@@ -60,7 +50,6 @@ def test_rename_keeps_relations_unchanged_and_child_of_renamed_parent_unmoved() 
                 "function",
                 None,
                 (LineRange(6, 7),),
-                True,
             ),
         ),
         old_relations=(
@@ -80,7 +69,6 @@ def test_rename_keeps_relations_unchanged_and_child_of_renamed_parent_unmoved() 
         ),
         unfollowed_old=frozenset(),
         unfollowed_new=frozenset(),
-        provenance=PROVENANCE,
     )
     structure = derive_structure(
         analysis, old_paths=frozenset({"a.py"}), new_paths=frozenset({"a.py"})
@@ -112,7 +100,6 @@ def test_kind_change_is_one_removed_and_one_added_item() -> None:
                 "function",
                 None,
                 (LineRange(1, 1),),
-                True,
             ),
             Item(
                 "a.ts::function::u",
@@ -121,7 +108,6 @@ def test_kind_change_is_one_removed_and_one_added_item() -> None:
                 "function",
                 None,
                 (LineRange(3, 3),),
-                True,
             ),
         ),
         new_items=(
@@ -132,7 +118,6 @@ def test_kind_change_is_one_removed_and_one_added_item() -> None:
                 "class",
                 None,
                 (LineRange(1, 1),),
-                True,
             ),
             Item(
                 "a.ts::function::u",
@@ -141,7 +126,6 @@ def test_kind_change_is_one_removed_and_one_added_item() -> None:
                 "function",
                 None,
                 (LineRange(3, 3),),
-                True,
             ),
         ),
         old_relations=(
@@ -160,7 +144,6 @@ def test_kind_change_is_one_removed_and_one_added_item() -> None:
         ),
         unfollowed_old=frozenset(),
         unfollowed_new=frozenset(),
-        provenance=PROVENANCE,
     )
     structure = derive_structure(
         analysis, old_paths=frozenset({"a.ts"}), new_paths=frozenset({"a.ts"})
@@ -191,7 +174,6 @@ def test_relation_into_unchanged_file_yields_only_the_reached_far_item() -> (
                 "function",
                 None,
                 (LineRange(1, 2),),
-                True,
             ),
             Item(
                 "b.py::g",
@@ -200,7 +182,6 @@ def test_relation_into_unchanged_file_yields_only_the_reached_far_item() -> (
                 "function",
                 None,
                 (LineRange(1, 2),),
-                True,
             ),
             Item(
                 "b.py::h",
@@ -209,7 +190,6 @@ def test_relation_into_unchanged_file_yields_only_the_reached_far_item() -> (
                 "function",
                 None,
                 (LineRange(4, 5),),
-                True,
             ),
         ),
         new_items=(
@@ -220,7 +200,6 @@ def test_relation_into_unchanged_file_yields_only_the_reached_far_item() -> (
                 "function",
                 None,
                 (LineRange(1, 3),),
-                True,
             ),
             Item(
                 "b.py::g",
@@ -229,7 +208,6 @@ def test_relation_into_unchanged_file_yields_only_the_reached_far_item() -> (
                 "function",
                 None,
                 (LineRange(1, 2),),
-                True,
             ),
             Item(
                 "b.py::h",
@@ -238,7 +216,6 @@ def test_relation_into_unchanged_file_yields_only_the_reached_far_item() -> (
                 "function",
                 None,
                 (LineRange(4, 5),),
-                True,
             ),
         ),
         old_relations=(Relation("b.py::h", "b.py::g", "calls"),),
@@ -252,7 +229,6 @@ def test_relation_into_unchanged_file_yields_only_the_reached_far_item() -> (
         ),
         unfollowed_old=frozenset(),
         unfollowed_new=frozenset(),
-        provenance=PROVENANCE,
     )
     structure = derive_structure(
         analysis, old_paths=frozenset({"a.py"}), new_paths=frozenset({"a.py"})
@@ -277,11 +253,8 @@ def test_far_method_brings_its_unchanged_class_and_nothing_else() -> None:
                 "function",
                 None,
                 (LineRange(1, 2),),
-                True,
             ),
-            Item(
-                "b.py::C", "b.py", "C", "class", None, (LineRange(1, 6),), True
-            ),
+            Item("b.py::C", "b.py", "C", "class", None, (LineRange(1, 6),)),
             Item(
                 "b.py::C::m",
                 "b.py",
@@ -289,7 +262,6 @@ def test_far_method_brings_its_unchanged_class_and_nothing_else() -> None:
                 "function",
                 "b.py::C",
                 (LineRange(2, 3),),
-                True,
             ),
             Item(
                 "b.py::C::n",
@@ -298,7 +270,6 @@ def test_far_method_brings_its_unchanged_class_and_nothing_else() -> None:
                 "function",
                 "b.py::C",
                 (LineRange(5, 6),),
-                True,
             ),
         )
 
@@ -313,7 +284,6 @@ def test_far_method_brings_its_unchanged_class_and_nothing_else() -> None:
         ),
         unfollowed_old=frozenset(),
         unfollowed_new=frozenset(),
-        provenance=PROVENANCE,
     )
     structure = derive_structure(
         analysis, old_paths=frozenset({"a.py"}), new_paths=frozenset({"a.py"})
@@ -345,7 +315,6 @@ def test_moved_and_modified_item_keeps_both_facts_and_labels() -> None:
                 "function",
                 None,
                 (LineRange(1, 2),),
-                True,
             ),
         ),
         new_items=(
@@ -356,7 +325,6 @@ def test_moved_and_modified_item_keeps_both_facts_and_labels() -> None:
                 "function",
                 None,
                 (LineRange(5, 7),),
-                True,
             ),
         ),
         old_relations=(),
@@ -371,7 +339,6 @@ def test_moved_and_modified_item_keeps_both_facts_and_labels() -> None:
         ),
         unfollowed_old=frozenset(),
         unfollowed_new=frozenset(),
-        provenance=PROVENANCE,
     )
     # Only the old File is changed: the item still counts as in a changed File.
     structure = derive_structure(

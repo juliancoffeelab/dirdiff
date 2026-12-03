@@ -49,7 +49,6 @@ def derive_structure(
         old = old_items[pair.old_id]
         new = new_items[pair.new_id]
         assert old.kind == new.kind, (old, new)
-        assert old.relations_reported == new.relations_reported, (old, new)
         old_parent = None if old.parent is None else old_key(old.parent)
         new_parent = None if new.parent is None else f"new:{new.parent}"
         renamed = old.name != new.name
@@ -65,7 +64,6 @@ def derive_structure(
             renamed=renamed,
             modified=pair.modified,
             labels=sorted(pair.labels),
-            relations_reported=new.relations_reported,
             changed_file=old.path in old_paths or new.path in new_paths,
             unfollowed=False,
         )
@@ -85,7 +83,6 @@ def derive_structure(
             renamed=False,
             modified=False,
             labels=[],
-            relations_reported=old.relations_reported,
             changed_file=old.path in old_paths,
             unfollowed=old.id in analysis.unfollowed_old,
         )
@@ -105,7 +102,6 @@ def derive_structure(
             renamed=False,
             modified=False,
             labels=[],
-            relations_reported=new.relations_reported,
             changed_file=new.path in new_paths,
             unfollowed=new.id in analysis.unfollowed_new,
         )
@@ -161,9 +157,6 @@ def derive_structure(
                 assert item_side.parent in kept, item
     return Structure(
         kind="structure",
-        tool=analysis.provenance.tool,
-        version=analysis.provenance.version,
-        commands=[list(command) for command in analysis.provenance.commands],
         items=kept_items,
         relations=relations,
     )

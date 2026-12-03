@@ -26,16 +26,14 @@ from pydantic import TypeAdapter, ValidationError
 from dirdiff.engines import DirdiffError, git_executable
 
 __all__ = [
-    "DIFF_ARGS",
-    "GRAPH_ARGS",
     "SemChange",
     "SemGraph",
     "run_sem",
 ]
 
 # `--no-default-excludes` stops sem's own excludes from hiding Files.
-GRAPH_ARGS = ("graph", ".", "--json", "--no-cache", "--no-default-excludes")
-DIFF_ARGS = ("diff", "HEAD~1..HEAD", "--json")
+_GRAPH_ARGS = ("graph", ".", "--json", "--no-cache", "--no-default-excludes")
+_DIFF_ARGS = ("diff", "HEAD~1..HEAD", "--json")
 
 
 class _SemEntity(TypedDict):
@@ -91,7 +89,6 @@ _DIFF = TypeAdapter(_SemDiff)
 
 @dataclass(frozen=True, slots=True)
 class SemOutput:
-    version: str
     old_graph: SemGraph
     new_graph: SemGraph
     changes: list[SemChange]
@@ -153,7 +150,7 @@ def run_sem(old: Path, new: Path) -> SemOutput:
             run([*git, "commit", "-q", "--allow-empty", "-m", message])
 
         def graph(tree: Path) -> SemGraph:
-            output = run([sem, *GRAPH_ARGS], cwd=tree)
+            output = run([sem, *_GRAPH_ARGS], cwd=tree)
             try:
                 return _GRAPH.validate_json(output)
             except ValidationError as error:
@@ -161,16 +158,15 @@ def run_sem(old: Path, new: Path) -> SemOutput:
                     f"unreadable sem graph output: {error}"
                 ) from error
 
-        version = run([sem, "--version"]).strip().removeprefix("sem ")
         run([git_executable(), "init", "-q"])
         commit(old, "old")
         commit(new, "new")
         old_graph = graph(old)
         new_graph = graph(new)
         try:
-            diff = _DIFF.validate_json(run([sem, *DIFF_ARGS]))
+            diff = _DIFF.validate_json(run([sem, *_DIFF_ARGS]))
         except ValidationError as error:
             raise DirdiffError(
                 f"unreadable sem diff output: {error}"
             ) from error
-    return SemOutput(version, old_graph, new_graph, diff["changes"])
+    return SemOutput(old_graph, new_graph, diff["changes"])

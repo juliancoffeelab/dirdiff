@@ -15,7 +15,6 @@ __all__ = [
     "ItemLabel",
     "LineRange",
     "Pair",
-    "Provenance",
     "Relation",
     "RelationKind",
     "RelationStatus",
@@ -73,8 +72,6 @@ class LineRange:
 class Item:
     """An engine entity has exactly one range; a File's free-code item has one
     per chunk the engine reported on this side, possibly none.
-    `relations_reported` is False for items the engine never relates to
-    anything, so their lack of relations says nothing.
     """
 
     id: str
@@ -83,7 +80,6 @@ class Item:
     kind: str
     parent: str | None
     ranges: tuple[LineRange, ...]
-    relations_reported: bool
 
 
 @dataclass(frozen=True)
@@ -105,13 +101,6 @@ class Pair:
 
 
 @dataclass(frozen=True)
-class Provenance:
-    tool: str
-    version: str
-    commands: tuple[tuple[str, ...], ...]
-
-
-@dataclass(frozen=True)
 class Analysis:
     """The pairing is complete: an item absent from `pairs` exists on its side
     only, unless it is unfollowed: the engine's output gives no pairing for it,
@@ -125,7 +114,6 @@ class Analysis:
     pairs: tuple[Pair, ...]
     unfollowed_old: frozenset[str]
     unfollowed_new: frozenset[str]
-    provenance: Provenance
 
     def __post_init__(self) -> None:
         for items, relations in (
@@ -188,7 +176,6 @@ class StructureItem(_StructureModel):
     renamed: bool
     modified: bool
     labels: list[ItemLabel]
-    relations_reported: bool
     changed_file: bool
     unfollowed: bool
 
@@ -220,9 +207,6 @@ class Structure(_StructureModel):
     """
 
     kind: Literal["structure"]
-    tool: str
-    version: str
-    commands: list[list[str]]
     items: list[StructureItem]
     relations: list[StructureRelation]
 

@@ -16,13 +16,10 @@ from dirdiff.structural_engines.base import (
     ItemLabel,
     LineRange,
     Pair,
-    Provenance,
     Relation,
     RelationKind,
 )
 from dirdiff.structural_engines.sem._logic.driver import (
-    DIFF_ARGS,
-    GRAPH_ARGS,
     SemChange,
     SemGraph,
     run_sem,
@@ -55,7 +52,6 @@ def sem_analyze(old: Path, new: Path) -> Analysis:
                 kind=entity["entityType"],
                 parent=entity.get("parentId"),
                 ranges=(LineRange(entity["startLine"], entity["endLine"]),),
-                relations_reported=True,
             )
         for item in items.values():
             if item.parent is not None and item.parent not in items:
@@ -282,7 +278,6 @@ def sem_analyze(old: Path, new: Path) -> Analysis:
                 kind="free-code",
                 parent=None,
                 ranges=tuple(line_ranges),
-                relations_reported=False,
             )
         if old_free is not None and new_free is not None:
             cosmetic = all(c["structuralChange"] is False for c in changes)
@@ -303,9 +298,4 @@ def sem_analyze(old: Path, new: Path) -> Analysis:
         pairs=tuple(pairs),
         unfollowed_old=unfollowed_old,
         unfollowed_new=unfollowed_new,
-        provenance=Provenance(
-            tool="sem",
-            version=output.version,
-            commands=(("sem", *GRAPH_ARGS), ("sem", *DIFF_ARGS)),
-        ),
     )

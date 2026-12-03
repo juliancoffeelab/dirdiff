@@ -57,5 +57,3 @@ def test_function_moved_between_files_is_deleted_plus_added(
     [free_new] = [i for i in analysis.new_items if i.kind == "free-code"]
     # The added import is the only free-code chunk; the old side has none.
     assert (free_old.ranges, free_new.ranges) == ((), (LineRange(1, 1),))
-    assert not free_new.relations_reported
-    assert analysis.provenance.tool == "sem"

@@ -655,7 +655,6 @@ const StructureItemSchema = z.strictObject({
   renamed: z.boolean(),
   modified: z.boolean(),
   labels: z.array(z.enum(["cosmetic", "reordered"])),
-  relations_reported: z.boolean(),
   changed_file: z.boolean(),
   unfollowed: z.boolean(),
 });
@@ -680,9 +679,6 @@ const SnapshotStructureSchema = z.discriminatedUnion("kind", [
   z
     .strictObject({
       kind: z.literal("structure"),
-      tool: z.string(),
-      version: z.string(),
-      commands: z.array(z.array(z.string())),
       items: z.array(StructureItemSchema),
       relations: z.array(StructureRelationSchema),
     })
