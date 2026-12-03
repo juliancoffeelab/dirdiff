@@ -1,6 +1,5 @@
-"""sem diffs commits, so each call commits both trees into a private
-repository in a temporary directory, isolated from the user's git and sem
-configuration. The sem quirks it relies on are stated where each is met.
+"""Reads sem's output into an `Analysis`. The sem quirks it relies on are
+stated where each is met.
 
 Output this module cannot read faithfully raises `DirdiffError`; it is never
 corrected.
@@ -8,16 +7,9 @@ corrected.
 
 from __future__ import annotations
 
-import os
-import shutil
-import subprocess
-import tempfile
 from pathlib import Path
-from typing import Literal, NotRequired, TypedDict
 
-from pydantic import TypeAdapter, ValidationError
-
-from dirdiff.engines import DirdiffError, git_executable
+from dirdiff.engines import DirdiffError
 from dirdiff.structural_engines.base import (
     Analysis,
     Item,
@@ -28,149 +20,22 @@ from dirdiff.structural_engines.base import (
     Relation,
     RelationKind,
 )
+from dirdiff.structural_engines.sem._logic.driver import (
+    DIFF_ARGS,
+    GRAPH_ARGS,
+    SemChange,
+    SemGraph,
+    run_sem,
+)
 
 __all__ = ["sem_analyze"]
-
-# `--no-default-excludes` stops sem's own excludes from hiding Files.
-_GRAPH_ARGS = ("graph", ".", "--json", "--no-cache", "--no-default-excludes")
-_DIFF_ARGS = ("diff", "HEAD~1..HEAD", "--json")
-
-
-class _SemEntity(TypedDict):
-    id: str
-    name: str
-    entityType: str
-    filePath: str
-    parentId: NotRequired[str]
-    startLine: int
-    endLine: int
-
-
-class _SemEdge(TypedDict):
-    fromEntity: str
-    toEntity: str
-    refType: str
-
-
-class _SemGraph(TypedDict):
-    entities: list[_SemEntity]
-    edges: list[_SemEdge]
-
-
-class _SemChange(TypedDict):
-    """Line fields of the side a change type lacks are null;
-    `structuralChange` is null when sem makes no judgement.
-    """
-
-    entityId: str
-    changeType: Literal[
-        "added", "deleted", "modified", "renamed", "moved", "reordered"
-    ]
-    entityType: str
-    entityName: str
-    oldEntityName: str | None
-    filePath: str
-    oldFilePath: str | None
-    startLine: int | None
-    endLine: int | None
-    oldStartLine: int | None
-    oldEndLine: int | None
-    structuralChange: bool | None
-
-
-class _SemDiff(TypedDict):
-    changes: list[_SemChange]
-
-
-# Unknown keys (`stats`, `summary`, contents, ...) are ignored.
-_GRAPH = TypeAdapter(_SemGraph)
-_DIFF = TypeAdapter(_SemDiff)
 
 
 def sem_analyze(old: Path, new: Path) -> Analysis:
     """Raises `DirdiffError` with a message fit to show a person."""
-    sem = shutil.which("sem")
-    if sem is None:
-        raise DirdiffError("sem is not installed: no `sem` executable on PATH")
+    output = run_sem(old, new)
 
-    with tempfile.TemporaryDirectory(prefix="dirdiff-sem-") as raw:
-        scratch = Path(raw)
-        repo = scratch / "repo"
-        repo.mkdir()
-        (scratch / "xdg").mkdir()
-        (scratch / "home").mkdir()
-        env = {
-            "PATH": os.environ["PATH"],
-            "HOME": str(scratch / "home"),
-            "XDG_CONFIG_HOME": str(scratch / "xdg"),
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "SEM_CLOUD": "0",
-        }
-
-        def run(argv: list[str]) -> str:
-            done = subprocess.run(
-                argv,
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if done.returncode != 0:
-                raise DirdiffError(
-                    f"`{' '.join(argv)}` failed ({done.returncode}): "
-                    f"{done.stderr.strip()}"
-                )
-            return done.stdout
-
-        def commit(tree: Path, message: str) -> None:
-            """Ignored paths are committed too, so the commit is exactly
-            `tree`.
-            """
-            for entry in repo.iterdir():
-                if entry.name == ".git":
-                    continue
-                if entry.is_dir() and not entry.is_symlink():
-                    shutil.rmtree(entry)
-                else:
-                    entry.unlink()
-            shutil.copytree(tree, repo, symlinks=True, dirs_exist_ok=True)
-            git = [
-                git_executable(),
-                "-c",
-                "user.name=dirdiff",
-                "-c",
-                "user.email=dirdiff@localhost",
-                "-c",
-                "commit.gpgsign=false",
-            ]
-            run([*git, "add", "-A", "-f"])
-            run([*git, "commit", "-q", "--allow-empty", "-m", message])
-
-        def graph() -> _SemGraph:
-            output = run([sem, *_GRAPH_ARGS])
-            try:
-                return _GRAPH.validate_json(output)
-            except ValidationError as error:
-                raise DirdiffError(
-                    f"unreadable sem graph output: {error}"
-                ) from error
-
-        version = run([sem, "--version"]).strip().removeprefix("sem ")
-        run([git_executable(), "init", "-q"])
-        commit(old, "old")
-        old_graph = graph()
-        commit(new, "new")
-        new_graph = graph()
-        try:
-            diff = _DIFF.validate_json(run([sem, *_DIFF_ARGS]))
-        except ValidationError as error:
-            raise DirdiffError(
-                f"unreadable sem diff output: {error}"
-            ) from error
-
-    def graph_items(graph: _SemGraph) -> dict[str, Item]:
+    def graph_items(graph: SemGraph) -> dict[str, Item]:
         items: dict[str, Item] = {}
         for entity in graph["entities"]:
             if entity["id"] in items:
@@ -200,7 +65,7 @@ def sem_analyze(old: Path, new: Path) -> Analysis:
         return items
 
     def graph_relations(
-        graph: _SemGraph, items: dict[str, Item]
+        graph: SemGraph, items: dict[str, Item]
     ) -> tuple[Relation, ...]:
         relations: list[Relation] = []
         for edge in graph["edges"]:
@@ -217,10 +82,10 @@ def sem_analyze(old: Path, new: Path) -> Analysis:
             )
         return tuple(relations)
 
-    old_items = graph_items(old_graph)
-    new_items = graph_items(new_graph)
-    old_relations = graph_relations(old_graph, old_items)
-    new_relations = graph_relations(new_graph, new_items)
+    old_items = graph_items(output.old_graph)
+    new_items = graph_items(output.new_graph)
+    old_relations = graph_relations(output.old_graph, old_items)
+    new_relations = graph_relations(output.new_graph, new_items)
 
     # `sem graph` leaves out Files the tree's own `.gitignore` names although
     # they are committed, while `sem diff` still reports changes in them.
@@ -229,7 +94,7 @@ def sem_analyze(old: Path, new: Path) -> Analysis:
     # new id.
     entity_changes = [
         change
-        for change in diff["changes"]
+        for change in output.changes
         if change["entityType"] != "orphan"
         and change["entityId"]
         in (old_items if change["changeType"] == "deleted" else new_items)
@@ -354,8 +219,8 @@ def sem_analyze(old: Path, new: Path) -> Analysis:
     # File's free-code item, which sem never relates to anything. An orphan's
     # change type does not say which sides hold the File (code moved into a
     # new File is reported `modified`), so the written trees are asked.
-    free: dict[tuple[str | None, str | None], list[_SemChange]] = {}
-    for change in [c for c in diff["changes"] if c["entityType"] == "orphan"]:
+    free: dict[tuple[str | None, str | None], list[SemChange]] = {}
+    for change in [c for c in output.changes if c["entityType"] == "orphan"]:
         new_path = change["filePath"]
         if change["oldFilePath"] is None:
             old_path = new_path if (old / new_path).is_file() else None
@@ -440,7 +305,7 @@ def sem_analyze(old: Path, new: Path) -> Analysis:
         unfollowed_new=unfollowed_new,
         provenance=Provenance(
             tool="sem",
-            version=version,
-            commands=(("sem", *_GRAPH_ARGS), ("sem", *_DIFF_ARGS)),
+            version=output.version,
+            commands=(("sem", *GRAPH_ARGS), ("sem", *DIFF_ARGS)),
         ),
     )
