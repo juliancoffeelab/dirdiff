@@ -67,17 +67,19 @@ live in skills under `.agents/skills/`.
 ## Invariants and documentation
 
 - Read the relevant document under `spec/` before changing that subsystem.
-  Specs describe the code as it is and hold only what the code cannot show:
-  invariants, ownership, lifetimes, ordering, and the reason for a choice. A
-  spec changes only when an invariant does, and each addition needs the user's
-  approval first. When code and spec disagree, investigate the disagreement.
+  Specs state only the interfaces components expose to each other and the
+  invariants they uphold. Change a spec only with the user's approval;
+  investigate any disagreement with the code.
   - [`rooms.md`](spec/rooms.md): Room correspondence, change sources, Snapshot
-    capture, equality and publication.
+    capture, equality, stored trees and publication.
+  - [`engines.md`](spec/engines.md): line and structural engines and their
+    interface.
   - [`formats.md`](spec/formats.md): composition of Files into frames and bays,
-    engines and enrichment.
+    and enrichment.
   - [`comments.md`](spec/comments.md): comment Thread placement, excerpts,
     paging and the review HUD.
-  - [`tabs.md`](spec/tabs.md): Tab selections and preferences.
+  - [`tabs.md`](spec/tabs.md): Tab selections, views, the Structure view and
+    preferences.
   - [`file-lane.md`](spec/file-lane.md): loading of one mounted snapshot.
   - [`file-meat.md`](spec/file-meat.md): FileCard, bays, TextDiffGrid,
     rich/virtual rendering.
@@ -85,8 +87,6 @@ live in skills under `.agents/skills/`.
     FileTree and line pins.
   - [`release.md`](spec/release.md): installation modes, the wheel and the
     release server.
-  - [`structure.md`](spec/structure.md): structural engines and the Structure
-    view.
 - A change to the captured Snapshot directory (layout, side names, byte
   meaning, path interpretation, the capture manifest) updates
   `.agents/skills/board-review/references/snapshot_structure.md` in the same
@@ -112,6 +112,8 @@ live in skills under `.agents/skills/`.
 
 ### Frontend
 
+- The backend decides data, structure and meaning; the frontend decides only
+  visuals and interaction.
 - Domain-independent controls live in `frontend/src/comp/`; dirdiff UI lives in
   `frontend/src/hud/`; backend communication and TanStack definitions live in
   `frontend/src/api/`. `utils.ts` holds small, genuinely shared

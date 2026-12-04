@@ -1,6 +1,6 @@
 ---
 name: verification
-description: Use for implementation validation, targeted checks and tests, browser checks, final verification, and deciding whether to add tests.
+description: Use before running any check in dirdiff (make targets, ruff, mypy, basedpyright, flake8, pytest, tscheck, eslint, a browser look) and before adding, changing or deleting a test. When checks run, and which wait for the user's ask.
 ---
 
 # dirdiff verification

@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Use when adding, changing or running tests, presets, golden snapshots, or cached third-party engine JSON.
+description: Use when writing a test, preset, golden snapshot or cached third-party engine JSON: the kinds of tests and where each goes. When to run checks is in `verification`.
 ---
 
 # What this document is about
