@@ -20,7 +20,7 @@ def test_function_moved_between_files_is_deleted_plus_added(
     )
     (new / "b.py").write_text("def helper():\n    return 1\n")
 
-    analysis = sem_analyze(old, new)
+    analysis = sem_analyze(old, new, hide_cosmetic=False)
 
     # sem does not pair a function moved across Files; neither do we.
     assert set(analysis.pairs) == {

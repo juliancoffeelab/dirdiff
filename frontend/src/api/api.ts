@@ -146,6 +146,7 @@ const PreferenceValuesSchema = z.strictObject({
   git_word_diff_regex: z.string().min(1).nullable(),
   difftastic_ignore_comments: z.boolean(),
   gumtree_matcher: GumTreeMatcherSchema,
+  sem_hide_cosmetic: z.boolean(),
 });
 
 const PreferencesSchema = PreferenceValuesSchema.extend({
@@ -672,6 +673,7 @@ export type StructureRelation = z.infer<typeof StructureRelationSchema>;
 
 const StructureEngineConfigSchema = z.strictObject({
   engine: z.literal("sem"),
+  hide_cosmetic: z.boolean(),
 });
 export type StructureEngineConfig = z.infer<typeof StructureEngineConfigSchema>;
 
@@ -1731,6 +1733,7 @@ async function requestPreferences(
             git_word_diff_regex: null,
             difftastic_ignore_comments: false,
             gumtree_matcher: "gumtree-simple" as const,
+            sem_hide_cosmetic: false,
           }
         : PreferenceValuesSchema.extend({
             // Since localStorage might be permanently outdated, and
@@ -1747,6 +1750,7 @@ async function requestPreferences(
             git_color_moved_ws: GitColorMovedWsSchema.default("no"),
             difftastic_ignore_comments: z.boolean().default(false),
             gumtree_matcher: GumTreeMatcherSchema.default("gumtree-simple"),
+            sem_hide_cosmetic: z.boolean().default(false),
           }).parse(JSON.parse(raw));
     return { ...values, user_profile_id: null };
   }
@@ -1778,6 +1782,7 @@ async function requestPreferences(
       git_word_diff_regex: preferences.git_word_diff_regex,
       difftastic_ignore_comments: preferences.difftastic_ignore_comments,
       gumtree_matcher: preferences.gumtree_matcher,
+      sem_hide_cosmetic: preferences.sem_hide_cosmetic,
     }),
   );
   return preferences;
@@ -1795,6 +1800,7 @@ async function requestSavePreferences(input: {
   gitWordDiffRegex: string | null;
   difftasticIgnoreComments: boolean;
   gumtreeMatcher: Preferences["gumtree_matcher"];
+  semHideCosmetic: boolean;
 }): Promise<Preferences> {
   const values = PreferenceValuesSchema.parse({
     aggressive_folds: input.aggressiveFolds,
@@ -1807,6 +1813,7 @@ async function requestSavePreferences(input: {
     git_word_diff_regex: input.gitWordDiffRegex,
     difftastic_ignore_comments: input.difftasticIgnoreComments,
     gumtree_matcher: input.gumtreeMatcher,
+    sem_hide_cosmetic: input.semHideCosmetic,
   });
   if (input.profileId === null) {
     return { ...values, user_profile_id: null };
@@ -2485,6 +2492,7 @@ export const api = {
                 git_word_diff_regex: saved.git_word_diff_regex,
                 difftastic_ignore_comments: saved.difftastic_ignore_comments,
                 gumtree_matcher: saved.gumtree_matcher,
+                sem_hide_cosmetic: saved.sem_hide_cosmetic,
               }),
             );
             queryClient.setQueryData(queryKey, saved);

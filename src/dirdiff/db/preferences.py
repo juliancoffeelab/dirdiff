@@ -37,6 +37,7 @@ class UserPreferences(TableBase):
     git_color_moved: Mapped[str] = mapped_column(String, nullable=False)
     git_color_moved_ws: Mapped[str] = mapped_column(String, nullable=False)
     gumtree_matcher: Mapped[str] = mapped_column(String, nullable=False)
+    sem_hide_cosmetic: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ class PreferencesRecord:
     git_color_moved: str
     git_color_moved_ws: str
     gumtree_matcher: str
+    sem_hide_cosmetic: bool
 
 
 class PreferencesStore:
@@ -73,6 +75,7 @@ class PreferencesStore:
                     UserPreferences.gumtree_matcher,
                     UserPreferences.git_color_moved,
                     UserPreferences.git_color_moved_ws,
+                    UserPreferences.sem_hide_cosmetic,
                 ).where(UserPreferences.user_profile_id == user_profile_id)
             ).one_or_none()
             if row is None:
@@ -89,6 +92,7 @@ class PreferencesStore:
                 gumtree_matcher=row[8],
                 git_color_moved=row[9],
                 git_color_moved_ws=row[10],
+                sem_hide_cosmetic=row[11],
             )
 
     def get_or_create(self, user_profile_id: int) -> PreferencesRecord:
@@ -112,6 +116,7 @@ class PreferencesStore:
                     gumtree_matcher="gumtree-simple",
                     git_color_moved="zebra",
                     git_color_moved_ws="ignore-all-space",
+                    sem_hide_cosmetic=False,
                 )
                 .on_conflict_do_update(
                     index_elements=[UserPreferences.user_profile_id],
@@ -133,6 +138,7 @@ class PreferencesStore:
                     UserPreferences.gumtree_matcher,
                     UserPreferences.git_color_moved,
                     UserPreferences.git_color_moved_ws,
+                    UserPreferences.sem_hide_cosmetic,
                 )
             ).one()
             return PreferencesRecord(
@@ -147,6 +153,7 @@ class PreferencesStore:
                 gumtree_matcher=row[8],
                 git_color_moved=row[9],
                 git_color_moved_ws=row[10],
+                sem_hide_cosmetic=row[11],
             )
 
     def save(
@@ -162,6 +169,7 @@ class PreferencesStore:
         gumtree_matcher: str,
         git_color_moved: str,
         git_color_moved_ws: str,
+        sem_hide_cosmetic: bool,
     ) -> PreferencesRecord:
         with Session(self.engine) as session, session.begin():
             row = session.execute(
@@ -178,6 +186,7 @@ class PreferencesStore:
                     gumtree_matcher=gumtree_matcher,
                     git_color_moved=git_color_moved,
                     git_color_moved_ws=git_color_moved_ws,
+                    sem_hide_cosmetic=sem_hide_cosmetic,
                 )
                 .on_conflict_do_update(
                     index_elements=[UserPreferences.user_profile_id],
@@ -192,6 +201,7 @@ class PreferencesStore:
                         "gumtree_matcher": gumtree_matcher,
                         "git_color_moved": git_color_moved,
                         "git_color_moved_ws": git_color_moved_ws,
+                        "sem_hide_cosmetic": sem_hide_cosmetic,
                     },
                 )
                 .returning(
@@ -206,6 +216,7 @@ class PreferencesStore:
                     UserPreferences.gumtree_matcher,
                     UserPreferences.git_color_moved,
                     UserPreferences.git_color_moved_ws,
+                    UserPreferences.sem_hide_cosmetic,
                 )
             ).one()
             return PreferencesRecord(
@@ -220,4 +231,5 @@ class PreferencesStore:
                 gumtree_matcher=row[8],
                 git_color_moved=row[9],
                 git_color_moved_ws=row[10],
+                sem_hide_cosmetic=row[11],
             )

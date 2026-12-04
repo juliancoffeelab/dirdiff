@@ -20,7 +20,11 @@ installed.
   repository-reference kind, LFS payloads where a commit holds the pointer)
   are the analysis's limits too.
 - Nothing is cached on the backend; the record lives only in the HUD's query
-  cache, keyed with the engine.
+  cache, keyed with the engine config.
+- "Hide cosmetic changes" is an option of dirdiff's sem engine (sem has no
+  such flag), stored as a preference, not a view filter: with it, the engine
+  reports a pair sem judged non-structural as unmodified. Toggling it is a new
+  record, so the graph remounts with fresh view state.
 - `{kind: "unavailable", reason}` is the reason capture recorded when it could
   not store a tree, or any `DirdiffError` while writing the trees or
   analysing. Those failures are computed per request, never frozen into the
@@ -42,15 +46,13 @@ installed.
 - sem labels an item `reordered` even when nothing else about it changed; the
   view counts that as a move within its one parent.
 - Every shown name is unique among the shown blocks.
-- "Hide cosmetic changes" is applied in the view, not the backend, and is not
-  a stored preference.
 
 ## State and layout
 
 - Open state, selection, zoom and the pan offset belong to the mounted view:
   never in the URL or storage.
 - The graph is laid out only on an explicit action: a block opened or
-  collapsed, Collapse all / Open all, the filter, Retry. Hover and selection
+  collapsed, Collapse all / Open all, Retry. Hover and selection
   never lay it out; hover moves nothing.
 - A collapse that hides the selected item ends the selection.
 - Layout runs in one Web Worker per mounted view, so it never blocks the page.

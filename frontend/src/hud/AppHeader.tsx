@@ -555,6 +555,7 @@ function EngineOptions(props: EngineOptionsProps): JSX.Element {
       aggressiveFolds: current.aggressive_folds,
       difftasticIgnoreComments: current.difftastic_ignore_comments,
       gumtreeMatcher: current.gumtree_matcher,
+      semHideCosmetic: current.sem_hide_cosmetic,
       gitAlgorithm: current.git_algorithm,
       gitIgnoreSpaceChange: current.git_ignore_space_change,
       gitWordDiff: current.git_word_diff,

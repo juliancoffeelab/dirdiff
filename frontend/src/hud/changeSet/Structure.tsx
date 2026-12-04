@@ -1,6 +1,6 @@
 /**
  * The graph is laid out again only by an explicit action (a block opened or
- * collapsed, Collapse all / Open all, the filter, Retry); hover and the
+ * collapsed, Collapse all / Open all, Retry); hover and the
  * pointer outline never move a box. The structure record stays in its
  * TanStack query and is never copied into another store.
  */
@@ -14,7 +14,11 @@ import {
   onMount,
   type JSX,
 } from "solid-js";
-import { createQuery } from "@tanstack/solid-query";
+import {
+  createMutation,
+  createQuery,
+  useQueryClient,
+} from "@tanstack/solid-query";
 import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
 import {
   api,
@@ -24,7 +28,6 @@ import {
   type StructureBox,
   type StructureItem,
   type StructureItemSide,
-  type StructureEngineConfig,
 } from "../../api/api";
 import { Checkbox } from "../../comp/Checkbox";
 import { OptionsPopover, placeUnder } from "../../comp/OptionsPopover";
@@ -123,9 +126,9 @@ type ToggleAnchor =
 // How many boxes the first layout opens blocks up to.
 const START_BUDGET = 10;
 
-// The header's engine choice, sent with every structure request; sem is the
-// one structure engine, so there is nothing to change it to.
-const STRUCTURE_ENGINE: StructureEngineConfig = { engine: "sem" };
+// The header's engine choice; sem is the one structure engine, so there is
+// nothing to change it to.
+const STRUCTURE_ENGINE = "sem";
 
 /** `engine` is the line-based engine whose File diff the item diff cuts. */
 export function StructureView(props: {
@@ -135,8 +138,21 @@ export function StructureView(props: {
   fileIndexes: SideFileIndexes;
   profile: StoredProfile | null;
 }): JSX.Element {
+  // The review boundary mounted this view only after preferences loaded.
+  const preferences = createQuery(() =>
+    api.profile.preferences(props.profile?.id ?? null),
+  );
   const structure = createQuery(() =>
-    api.changeSet.structure(STRUCTURE_ENGINE, props.snapshotId),
+    api.changeSet.structure(
+      {
+        engine: STRUCTURE_ENGINE,
+        hide_cosmetic: expect(
+          preferences.data,
+          "The structure request requires loaded preferences.",
+        ).sem_hide_cosmetic,
+      },
+      props.snapshotId,
+    ),
   );
   // One reader for every item diff this view mounts, like the lane's.
   const pins = linePins();
@@ -188,7 +204,14 @@ function StructureGraph(props: {
   const markerPrefix = createUniqueId();
   const legendId = createUniqueId();
   const toast = useToasts();
-  const [hideCosmetic, setHideCosmetic] = createSignal(false);
+  const queryClient = useQueryClient();
+  // The review boundary mounted this view only after preferences loaded.
+  const preferences = createQuery(() =>
+    api.profile.preferences(props.profile?.id ?? null),
+  );
+  const savePreferences = createMutation(() =>
+    api.profile.savePreferences(queryClient),
+  );
   // The ids of open blocks. An id the current tree lacks, or a block that
   // holds nothing, is simply not open.
   const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set());
@@ -299,11 +322,8 @@ function StructureGraph(props: {
     return `url(#${markerPrefix}-${status}-${arrowHead(kind)})`;
   }
 
-  // Recomputed only when the filter changes; opening, hover and selection
-  // never change the tree.
-  const tree = createMemo(() =>
-    buildBlockTree(props.structure, hideCosmetic()),
-  );
+  // Opening, hover and selection never change the tree.
+  const tree = createMemo(() => buildBlockTree(props.structure));
 
   // Breadth-first from the top, the block hiding the most relations first,
   // while the visible boxes stay within `limit`. A finite limit never opens a
@@ -715,9 +735,9 @@ function StructureGraph(props: {
           <Select
             class="structure-engine-select"
             label="Engine"
-            valueLabel={STRUCTURE_ENGINE.engine}
+            valueLabel={STRUCTURE_ENGINE}
             options={[{ value: "sem", label: "sem", description: null }]}
-            selectedValue={STRUCTURE_ENGINE.engine}
+            selectedValue={STRUCTURE_ENGINE}
             disabled={false}
             onOpen={null}
             onChange={() =>
@@ -743,11 +763,33 @@ function StructureGraph(props: {
                     change <code>cosmetic</code>.
                   </>
                 }
-                checked={hideCosmetic()}
-                busy={false}
+                checked={
+                  expect(
+                    preferences.data,
+                    "The cosmetic option requires loaded preferences.",
+                  ).sem_hide_cosmetic
+                }
+                busy={savePreferences.isPending}
                 onToggle={(next) => {
-                  setHideCosmetic(next);
-                  void layOut(null);
+                  const current = expect(
+                    preferences.data,
+                    "Changing an option requires loaded preferences.",
+                  );
+                  savePreferences.mutate({
+                    profileId: props.profile?.id ?? null,
+                    aggressiveFolds: current.aggressive_folds,
+                    difftasticIgnoreComments:
+                      current.difftastic_ignore_comments,
+                    gumtreeMatcher: current.gumtree_matcher,
+                    gitAlgorithm: current.git_algorithm,
+                    gitIgnoreSpaceChange: current.git_ignore_space_change,
+                    gitWordDiff: current.git_word_diff,
+                    gitWordBoundary: current.git_word_boundary,
+                    gitWordDiffRegex: current.git_word_diff_regex,
+                    gitColorMoved: current.git_color_moved,
+                    gitColorMovedWs: current.git_color_moved_ws,
+                    semHideCosmetic: next,
+                  });
                 }}
               />
             </div>

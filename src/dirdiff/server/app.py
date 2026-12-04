@@ -72,6 +72,7 @@ class PreferencesResponse(ApiModel):
     git_algorithm: GitAlgorithm
     difftastic_ignore_comments: bool
     gumtree_matcher: GumTreeMatcher
+    sem_hide_cosmetic: bool
     git_ignore_space_change: bool
     git_word_diff: bool
     git_word_boundary: GitWordBoundaryMode
@@ -85,6 +86,7 @@ class PreferencesUpdateRequest(ApiModel):
     git_algorithm: GitAlgorithm
     difftastic_ignore_comments: bool
     gumtree_matcher: GumTreeMatcher
+    sem_hide_cosmetic: bool
     git_ignore_space_change: bool
     git_word_diff: bool
     git_word_boundary: GitWordBoundaryMode
@@ -249,6 +251,7 @@ class _ApplicationRoutes:
                 request.gumtree_matcher,
                 request.git_color_moved,
                 request.git_color_moved_ws,
+                request.sem_hide_cosmetic,
             ),
             from_attributes=True,
         )

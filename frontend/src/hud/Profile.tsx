@@ -591,6 +591,7 @@ function PreferencesEditor(props: PreferencesEditorProps): JSX.Element {
         gitWordDiffRegex: props.preferences.git_word_diff_regex,
         difftasticIgnoreComments: props.preferences.difftastic_ignore_comments,
         gumtreeMatcher: props.preferences.gumtree_matcher,
+        semHideCosmetic: props.preferences.sem_hide_cosmetic,
       },
       { onSuccess: props.onClose },
     );

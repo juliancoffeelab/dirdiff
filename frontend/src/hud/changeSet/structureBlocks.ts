@@ -161,9 +161,7 @@ export function shownOf(
     : collapsed;
 }
 
-// With `hide`, an item whose only change is cosmetic is not drawn for its own
-// sake.
-export function buildBlockTree(structure: Structure, hide: boolean): BlockTree {
+export function buildBlockTree(structure: Structure): BlockTree {
   const items = new Map(structure.items.map((item) => [item.key, item]));
   function itemPath(item: StructureItem): string {
     return expect(item.new ?? item.old, `Item ${item.key} has no side.`).path;
@@ -212,16 +210,11 @@ export function buildBlockTree(structure: Structure, hide: boolean): BlockTree {
       );
       continue;
     }
-    const cosmeticOnly =
-      item.modified &&
-      item.labels.includes("cosmetic") &&
-      !item.moved &&
-      !item.renamed;
     if (
       ((item.old === null || item.new === null) && !item.unfollowed) ||
       item.moved ||
       item.renamed ||
-      (item.modified && !(hide && cosmeticOnly)) ||
+      item.modified ||
       item.labels.includes("reordered")
     ) {
       drawnKeys.add(item.key);

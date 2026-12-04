@@ -36,5 +36,7 @@ def structure_engine(
     config: StructureEngineConfig,
 ) -> Callable[[Path, Path], Analysis]:
     match config:
-        case SemStructureEngineConfig():
-            return sem_analyze
+        case SemStructureEngineConfig(hide_cosmetic=hide_cosmetic):
+            return lambda old, new: sem_analyze(
+                old, new, hide_cosmetic=hide_cosmetic
+            )

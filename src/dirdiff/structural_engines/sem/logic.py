@@ -28,7 +28,7 @@ from dirdiff.structural_engines.sem._logic.driver import (
 __all__ = ["sem_analyze"]
 
 
-def sem_analyze(old: Path, new: Path) -> Analysis:
+def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
     """Raises `DirdiffError` with a message fit to show a person."""
     output = run_sem(old, new)
 
@@ -289,6 +289,21 @@ def sem_analyze(old: Path, new: Path) -> Analysis:
                     labels=frozenset({"cosmetic"} if cosmetic else ()),
                 )
             )
+
+    if hide_cosmetic:
+        # dirdiff's filter, not a sem option: a change sem judged
+        # non-structural is no change at all.
+        pairs = [
+            Pair(
+                old_id=pair.old_id,
+                new_id=pair.new_id,
+                modified=False,
+                labels=pair.labels - {"cosmetic"},
+            )
+            if "cosmetic" in pair.labels
+            else pair
+            for pair in pairs
+        ]
 
     return Analysis(
         old_items=tuple(old_items.values()),

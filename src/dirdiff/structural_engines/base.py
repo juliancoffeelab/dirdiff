@@ -31,6 +31,7 @@ __all__ = [
 class SemStructureEngineConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     engine: Literal["sem"]
+    hide_cosmetic: bool
 
 
 type StructureEngineConfig = SemStructureEngineConfig
