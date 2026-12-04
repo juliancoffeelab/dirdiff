@@ -91,6 +91,15 @@ class StrictBoolPlugin:
             cls._flake8_paths = ()
         cls._enabled_codes = _enabled_codes_from_options(options=options)
         cls._mypy_config = Path(str(options.sbt_mypy_config))
+        # The one-pass flag lives in one process: every flake8 worker would run
+        # its own whole-program mypy build and dmypy daemon.
+        if len(cls._enabled_codes) > 0 and (
+            options.jobs.is_auto or options.jobs.n_jobs > 1
+        ):
+            raise ValueError(
+                "SBT checks need `flake8 --jobs 1` (as `make flake-sbt` runs "
+                "them); deselect SBT to run other checks in parallel"
+            )
 
     def run(self) -> Iterator[tuple[int, int, str, type[StrictBoolPlugin]]]:
         plugin_type = type(self)
@@ -431,10 +440,12 @@ def _collect_diagnostics(
             stdout=StringIO(),
             stderr=StringIO(),
         )
-    except CompileError:
-        # Type errors are mypy's job; this lint reports nothing without a clean
-        # build.
-        return []
+    except CompileError as error:
+        # SBT reads the types mypy infers, so it checks nothing without a clean
+        # build; reporting the type errors themselves is mypy's job.
+        raise RuntimeError(
+            "SBT needs a clean mypy build:\n" + "\n".join(error.messages)
+        ) from error
 
     with tempfile.TemporaryDirectory(prefix="dirdiff-sbt-") as temporary_dir:
         status_file = str(Path(temporary_dir) / "dmypy.json")
@@ -447,11 +458,15 @@ def _collect_diagnostics(
         result = mypy.dmypy_server.daemonize(
             daemon_options,
             status_file,
-            timeout=None,
+            # The daemon is detached, so a flake8 killed before its `stop`
+            # request would leave it running; idle, it exits by itself.
+            timeout=60,
             log_file=None,
         )
         if result != 0:
-            return []
+            raise RuntimeError(
+                f"SBT could not start dmypy: exit status {result}"
+            )
         with redirect_stdout(StringIO()):
             mypy.dmypy.client.wait_for_server(status_file)
         try:
@@ -462,7 +477,10 @@ def _collect_diagnostics(
                 export_types=True,
             )
             if response.get("status") != 0:
-                return []
+                raise RuntimeError(
+                    "SBT needs a clean mypy run:\n"
+                    f"{response.get('out', '')}{response.get('err', '')}"
+                )
 
             diagnostics: list[Diagnostic] = []
             for raw_path in expanded_paths:
