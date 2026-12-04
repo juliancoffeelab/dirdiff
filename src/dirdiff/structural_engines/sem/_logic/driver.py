@@ -28,6 +28,7 @@ from dirdiff.engines import DirdiffError, git_executable
 __all__ = [
     "SemChange",
     "SemGraph",
+    "SemOutput",
     "run_sem",
 ]
 

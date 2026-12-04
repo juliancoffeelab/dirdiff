@@ -323,7 +323,9 @@ function StructureGraph(props: {
   }
 
   // Opening, hover and selection never change the tree.
-  const tree = createMemo(() => buildBlockTree(props.structure));
+  const tree = createMemo(() =>
+    buildBlockTree(props.structure, props.fileIndexes),
+  );
 
   // Breadth-first from the top, the block hiding the most relations first,
   // while the visible boxes stay within `limit`. A finite limit never opens a
@@ -555,11 +557,14 @@ function StructureGraph(props: {
     glideBy(dx, dy);
   }
 
-  // A filter change may have stopped drawing the selected item.
   const selectedShown = createMemo((): string | null => {
     const id = selectedId();
-    const chosen = id === null ? undefined : tree().nodes.get(id);
-    return chosen === undefined ? null : shownOf(chosen, open()).id;
+    return id === null
+      ? null
+      : shownOf(
+          expect(tree().nodes.get(id), `Selected ${id} is not in the tree.`),
+          open(),
+        ).id;
   });
 
   // The focused box is the hovered one (a corner box stands for its open
@@ -1614,9 +1619,9 @@ function ItemDiffPanel(props: {
   // its new side, any other box every side the item has.
   const oldSide = props.selection.box === "new" ? null : item.old;
   const newSide = props.selection.box === "old" ? null : item.new;
-  // The manifest File holding the box's sides, looked up only for an item of
-  // a changed File; a box with both sides names one File.
-  const fileIndex = () => {
+  // The manifest File holding the box's sides, none for an item of an
+  // unchanged File; a box with both sides names one File.
+  const fileIndex = (): number | undefined => {
     const byOld =
       oldSide === null ? undefined : props.fileIndexes.old.get(oldSide.path);
     const byNew =
@@ -1625,7 +1630,7 @@ function ItemDiffPanel(props: {
       oldSide === null || newSide === null || byOld === byNew,
       "A box's two sides name one manifest File.",
     );
-    return expect(byOld ?? byNew, "A changed item's File is in the manifest.");
+    return byOld ?? byNew;
   };
   return (
     <aside class="structure-item-panel" aria-label="Item diff">
@@ -1636,7 +1641,7 @@ function ItemDiffPanel(props: {
       </header>
       <div class="structure-item-body">
         <Show
-          when={item.changed_file}
+          when={fileIndex() !== undefined}
           fallback={
             <p class="empty structure-item-note">
               This item lies in an unchanged File, so it has no diff.
@@ -1646,8 +1651,8 @@ function ItemDiffPanel(props: {
           <ItemDiff
             oldSide={oldSide}
             newSide={newSide}
-            file={props.files[fileIndex()]}
-            fileIndex={fileIndex()}
+            file={props.files[expect(fileIndex())]}
+            fileIndex={expect(fileIndex())}
             snapshotId={props.snapshotId}
             engine={props.engine}
             profile={props.profile}

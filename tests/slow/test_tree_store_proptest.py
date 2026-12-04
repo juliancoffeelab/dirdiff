@@ -13,6 +13,7 @@ from dirdiff.change_source import GitChangeSource
 from dirdiff.db import RepoMarkStore, RoomStore, open_sqlite_engine
 from dirdiff.engines import DirdiffError, git_executable
 from dirdiff.room_lord import RevisionsCaptureSelection, RoomLord
+from dirdiff.util import Ok
 
 __all__: list[str] = []
 
@@ -21,7 +22,7 @@ ALEMBIC_INI = Path(__file__).parents[2] / "alembic.ini"
 # A generated tree maps a relative POSIX path to a regular file's bytes or a
 # symbolic link's target. Every file is mode 100644: the executable bit is
 # excluded because a rebuilt side does not know it (the Snapshot does not
-# store it, see `Room.write_trees`). Gitlinks (submodules) and LFS pointers
+# store it, see `Room.snapshot_trees`). Gitlinks (submodules) and LFS pointers
 # are excluded for the same reason: a rebuilt side holds no repository
 # reference and holds the LFS payload where the commit holds the pointer.
 Entry = tuple[Literal["file"], bytes] | tuple[Literal["link"], str]
@@ -221,19 +222,13 @@ def test_rebuilt_side_equals_the_other_tree(
             left_label="left",
             right_label="right",
         )
-        (tmp / "left").mkdir()
-        (tmp / "right").mkdir()
-
-        room.write_trees(
-            snapshot_id,
-            room.snapshot_tree(snapshot_id).map_err(DirdiffError).or_raise(),
-            tmp / "left",
-            tmp / "right",
+        left_tree_path, right_tree_path = (
+            room.snapshot_trees(snapshot_id).map_err(DirdiffError).or_raise()
         )
 
         for directory, tree in [
-            (tmp / "left", left_tree),
-            (tmp / "right", right_tree),
+            (left_tree_path, left_tree),
+            (right_tree_path, right_tree),
         ]:
             expected: dict[str, Entry | tuple[Literal["dir"]]] = dict(tree)
             for path in tree:
@@ -281,8 +276,6 @@ def test_paths_naming_one_entry_raise(
             left_label="left",
             right_label="right",
         )
-        (tmp / "left").mkdir()
-        (tmp / "right").mkdir()
         # Two distinct entries of one side, files or directories, that this
         # file system names as one.
         colliding = False
@@ -297,28 +290,16 @@ def test_paths_naming_one_entry_raise(
                 case_insensitive and len(folded) < len(entries)
             )
 
+        trees = room.snapshot_trees(snapshot_id)
         if colliding:
-            with pytest.raises(DirdiffError):
-                room.write_trees(
-                    snapshot_id,
-                    room.snapshot_tree(snapshot_id)
-                    .map_err(DirdiffError)
-                    .or_raise(),
-                    tmp / "left",
-                    tmp / "right",
-                )
+            assert not Ok.good(trees)
         else:
-            room.write_trees(
-                snapshot_id,
-                room.snapshot_tree(snapshot_id)
-                .map_err(DirdiffError)
-                .or_raise(),
-                tmp / "left",
-                tmp / "right",
-            )
+            left_tree_path, right_tree_path = trees.map_err(
+                DirdiffError
+            ).or_raise()
             for directory, tree in [
-                (tmp / "left", left_tree),
-                (tmp / "right", right_tree),
+                (left_tree_path, left_tree),
+                (right_tree_path, right_tree),
             ]:
                 assert {
                     path: entry
@@ -376,22 +357,17 @@ def test_equal_tree_identities_store_one_tree(
             )
             assert len(list((tmp / "store" / "trees").iterdir())) == 1
 
-        for index, ((room, snapshot_id), right_tree) in enumerate(
-            zip(captured, [first_right, second_right], strict=True)
+        for (room, snapshot_id), right_tree in zip(
+            captured, [first_right, second_right], strict=True
         ):
-            (tmp / f"left-{index}").mkdir()
-            (tmp / f"right-{index}").mkdir()
-            room.write_trees(
-                snapshot_id,
-                room.snapshot_tree(snapshot_id)
+            left_tree_path, right_tree_path = (
+                room.snapshot_trees(snapshot_id)
                 .map_err(DirdiffError)
-                .or_raise(),
-                tmp / f"left-{index}",
-                tmp / f"right-{index}",
+                .or_raise()
             )
             for directory, expected in [
-                (tmp / f"left-{index}", tree),
-                (tmp / f"right-{index}", right_tree),
+                (left_tree_path, tree),
+                (right_tree_path, right_tree),
             ]:
                 assert {
                     path: entry

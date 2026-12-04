@@ -161,10 +161,20 @@ export function shownOf(
     : collapsed;
 }
 
-export function buildBlockTree(structure: Structure): BlockTree {
+export function buildBlockTree(
+  structure: Structure,
+  fileIndexes: SideFileIndexes,
+): BlockTree {
   const items = new Map(structure.items.map((item) => [item.key, item]));
   function itemPath(item: StructureItem): string {
     return expect(item.new ?? item.old, `Item ${item.key} has no side.`).path;
+  }
+  // An item of a File the Snapshot captured; any other is a far item.
+  function inChangedFile(item: StructureItem): boolean {
+    return (
+      (item.old !== null && fileIndexes.old.has(item.old.path)) ||
+      (item.new !== null && fileIndexes.new.has(item.new.path))
+    );
   }
 
   function relationBoxId(key: string, status: StructureRelation["status"]) {
@@ -199,7 +209,7 @@ export function buildBlockTree(structure: Structure): BlockTree {
 
   const drawnKeys = new Set<string>();
   for (const item of structure.items) {
-    if (!item.changed_file) {
+    if (!inChangedFile(item)) {
       // A far item lies in an unchanged File, so its source cannot change.
       assert(
         (item.unfollowed || (item.old !== null && item.new !== null)) &&
@@ -326,7 +336,7 @@ export function buildBlockTree(structure: Structure): BlockTree {
   const boxes = new Map<string, GraphBox>();
   for (const item of structure.items) {
     if (!drawnKeys.has(item.key)) {
-      if (item.changed_file) {
+      if (inChangedFile(item)) {
         file(itemPath(item), false).quiet += 1;
       }
       continue;
@@ -355,7 +365,7 @@ export function buildBlockTree(structure: Structure): BlockTree {
     const parentKey = boxSide(box.item, box.box).parent;
     let parent: BlockNode;
     if (parentKey === null) {
-      parent = file(box.path, !box.item.changed_file);
+      parent = file(box.path, !inChangedFile(box.item));
     } else {
       const parentItem = expect(
         items.get(parentKey),

@@ -708,7 +708,7 @@ def write_tree_files(
 ) -> None:
     """Write `(path, kind, content)` files into an existing directory; a
     link's content is its target, and a file replaces one already at its
-    path. Raises `DirdiffError` when a file cannot be written, and when two
+    path without writing into it. Raises `DirdiffError` when a file cannot be written, and when two
     paths name one entry on this file system (paths differing only in case on
     a case-insensitive one, or a file where another path needs a directory),
     rather than store one over the other; the paths already in the directory
@@ -749,6 +749,9 @@ def write_tree_files(
         target = directory / path
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
+            # Unlinked rather than written through: an existing entry may be
+            # a hard link into an immutable tree.
+            target.unlink(missing_ok=True)
             if kind == "link":
                 os.symlink(os.fsdecode(content), target)
             else:

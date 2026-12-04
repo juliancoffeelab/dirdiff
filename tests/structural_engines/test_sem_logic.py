@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from dirdiff.structural_engines import LineRange, Pair, Relation, sem_analyze
+from dirdiff.structural_engines.sem.logic import sem_analyze
 
 __all__: list[str] = []
 
@@ -20,40 +20,37 @@ def test_function_moved_between_files_is_deleted_plus_added(
     )
     (new / "b.py").write_text("def helper():\n    return 1\n")
 
-    analysis = sem_analyze(old, new, hide_cosmetic=False)
+    structure = sem_analyze(old, new, hide_cosmetic=False)
 
-    # sem does not pair a function moved across Files; neither do we.
-    assert set(analysis.pairs) == {
-        Pair(
-            "a.py::function::main",
-            "a.py::function::main",
-            modified=False,
-            labels=frozenset(),
+    # sem does not pair a function moved across Files; neither do we. `main`
+    # is unchanged and kept only because its relations changed.
+    items = {item.key: item for item in structure.items}
+    assert list(items) == [
+        "new:a.py::free-code",
+        "new:a.py::function::main",
+        "new:b.py::function::helper",
+        "old:a.py::function::helper",
+    ]
+    main = items["new:a.py::function::main"]
+    assert (main.moved, main.renamed, main.modified) == (False, False, False)
+    assert [
+        (r.source, r.target, r.kind, r.status) for r in structure.relations
+    ] == [
+        (
+            "new:a.py::function::main",
+            "new:b.py::function::helper",
+            "calls",
+            "added",
         ),
-        Pair(
-            "a.py::free-code",
-            "a.py::free-code",
-            modified=True,
-            labels=frozenset(),
+        (
+            "new:a.py::function::main",
+            "old:a.py::function::helper",
+            "calls",
+            "removed",
         ),
-    }
-    assert {i.id for i in analysis.old_items} == {
-        "a.py::function::helper",
-        "a.py::function::main",
-        "a.py::free-code",
-    }
-    assert {i.id for i in analysis.new_items} == {
-        "b.py::function::helper",
-        "a.py::function::main",
-        "a.py::free-code",
-    }
-    assert analysis.old_relations == (
-        Relation("a.py::function::main", "a.py::function::helper", "calls"),
-    )
-    assert analysis.new_relations == (
-        Relation("a.py::function::main", "b.py::function::helper", "calls"),
-    )
-    [free_old] = [i for i in analysis.old_items if i.kind == "free-code"]
-    [free_new] = [i for i in analysis.new_items if i.kind == "free-code"]
+    ]
+    free = items["new:a.py::free-code"]
+    assert free.modified
     # The added import is the only free-code chunk; the old side has none.
-    assert (free_old.ranges, free_new.ranges) == ((), (LineRange(1, 1),))
+    assert free.old is not None and free.new is not None
+    assert (free.old.ranges, free.new.ranges) == ([], [(1, 1)])

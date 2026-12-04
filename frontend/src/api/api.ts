@@ -656,7 +656,6 @@ const StructureItemSchema = z.strictObject({
   renamed: z.boolean(),
   modified: z.boolean(),
   labels: z.array(z.enum(["cosmetic", "reordered"])),
-  changed_file: z.boolean(),
   unfollowed: z.boolean(),
 });
 

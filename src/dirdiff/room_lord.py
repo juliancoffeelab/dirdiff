@@ -3,6 +3,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -209,6 +210,7 @@ class Room:
         staging_path: Path,
         snapshots_path: Path,
         trees_path: Path,
+        rebuilt_path: Path,
         attachments_path: Path,
         lock_path: Path,
         thread_lock: Lock,
@@ -218,6 +220,7 @@ class Room:
         self._staging_path = staging_path
         self._snapshots_path = snapshots_path
         self._trees_path = trees_path
+        self._rebuilt_path = rebuilt_path
         self._attachments_path = attachments_path
         self._lock_path = lock_path
         self._thread_lock = thread_lock
@@ -663,81 +666,62 @@ class Room:
         assert path.is_dir(), f"Snapshot directory is missing: {path}"
         return path
 
-    def snapshot_tree(self, snapshot_id: UUID) -> Result[StoredTreeRecord, str]:
-        """The tree capture stored for a Snapshot of this Room, or the reason
-        it recorded for storing none.
+    def snapshot_trees(
+        self, snapshot_id: UUID
+    ) -> Result[tuple[Path, Path], str]:
+        """The left and right complete side trees of a Snapshot of this Room,
+        or why they cannot be had. Both are immutable directories that are
+        never removed, so a path names one tree for as long as it exists.
+
+        The stored side is the tree capture stored. The other side is rebuilt
+        once, on the first call, as that tree with the Snapshot's captured
+        Files laid over it: every path a File has on the stored side is
+        removed (directories it empties go too), then every other-side File is
+        written; without Files, both sides are the stored tree. Unchanged
+        files are hard links into the stored tree. A rebuilt side does not
+        know the executable bit or a repository reference, and holds an LFS
+        payload where a commit holds the pointer: the Snapshot
+        does not store those facts. A rebuild fails for a File whose capture
+        failed, a stored tree that does not hold a path a File has on that
+        side, and two paths that name one entry on this file system; a later
+        call rebuilds again.
 
         Raises `DirdiffError` for an unknown Snapshot and for one captured
         before trees were stored: neither can be analysed, whatever is asked.
         """
         self.meta(snapshot_id)
         match self._database.snapshot_tree(self._identity, snapshot_id.hex):
-            case Some(value=tree):
-                return tree
+            case Some(value=recorded):
+                pass
             case Nothing():
                 raise DirdiffError(
                     f"Snapshot {snapshot_id.hex} was captured before its trees "
                     "were stored; capture a new Snapshot to review its "
                     "structure."
                 )
-
-    def write_trees(
-        self,
-        snapshot_id: UUID,
-        tree: StoredTreeRecord,
-        left: Path,
-        right: Path,
-    ) -> None:
-        """Write the two complete side trees of a Snapshot of this Room into
-        existing empty directories, from `tree`, its stored tree.
-
-        The stored side is the tree capture stored; the other side is that
-        tree with the Snapshot's captured Files laid over it: every path a
-        File has on the stored side is removed (directories it empties go
-        too), then every other-side File is written. A rebuilt side does not
-        know the executable bit or a repository reference, and holds an LFS
-        payload where a commit holds the pointer: the Snapshot does not store
-        those facts.
-
-        Raises `DirdiffError` for an unknown Snapshot, a File whose capture
-        failed, a stored tree that does not hold a path a File has on that
-        side, and a rebuilt side with two paths that name one entry on this
-        file system. The directories' content is then unspecified.
-        """
-        self.meta(snapshot_id)
+        match recorded:
+            case Ok(value=tree):
+                pass
+            case Err(error=reason):
+                return Err(reason)
         stored_side = tree.side
         stored_path = self._trees_path / tree.tree_key.hex()
         assert stored_path.is_dir(), f"Stored tree is missing: {stored_path}"
+        rebuilt_path = self._rebuilt_path / snapshot_id.hex
+        trees = (
+            Ok((stored_path, rebuilt_path))
+            if stored_side == "left"
+            else Ok((rebuilt_path, stored_path))
+        )
+        if rebuilt_path.is_dir():
+            return trees
         snapshot = self._database.snapshot(self._identity, snapshot_id.hex)
         assert snapshot is not None, "a Snapshot with meta has a record"
-        directories = {"left": left, "right": right}
+        if len(snapshot.files) == 0:
+            return Ok((stored_path, stored_path))
         other_side: Literal["left", "right"] = (
             "right" if stored_side == "left" else "left"
         )
-        rebuilt = directories[other_side]
-        for directory in directories.values():
-            shutil.copytree(
-                stored_path, directory, symlinks=True, dirs_exist_ok=True
-            )
-        for file in snapshot.files:
-            leaving = file.left if stored_side == "left" else file.right
-            # A copy leaves its left path in place.
-            if not Some.present(leaving) or (
-                file.change_type == "copy" and stored_side == "left"
-            ):
-                continue
-            path = rebuilt / leaving.value.repository_path
-            try:
-                path.unlink()
-            except OSError as error:
-                raise DirdiffError(
-                    f"The stored {stored_side} tree does not hold "
-                    f"{leaving.value.repository_path}: {error}"
-                ) from error
-            parent = path.parent
-            while parent != rebuilt and not any(parent.iterdir()):
-                parent.rmdir()
-                parent = parent.parent
 
         def arriving_files() -> Iterator[
             tuple[PurePosixPath, Literal["file", "link"], bytes]
@@ -762,7 +746,56 @@ class Room:
                     (Path(file.path) / other_side).read_bytes(),
                 )
 
-        write_tree_files(rebuilt, arriving_files())
+        self._staging_path.mkdir(parents=True, exist_ok=True)
+        self._rebuilt_path.mkdir(parents=True, exist_ok=True)
+        staging = Path(
+            tempfile.mkdtemp(prefix="rebuilt-", dir=self._staging_path)
+        )
+        try:
+            # Hard links are safe only because nothing writes through one:
+            # leaving paths are unlinked and `write_tree_files` replaces a
+            # file rather than writing into it.
+            shutil.copytree(
+                stored_path,
+                staging,
+                symlinks=True,
+                dirs_exist_ok=True,
+                copy_function=os.link,
+            )
+            for file in snapshot.files:
+                leaving = file.left if stored_side == "left" else file.right
+                # A copy leaves its left path in place.
+                if not Some.present(leaving) or (
+                    file.change_type == "copy" and stored_side == "left"
+                ):
+                    continue
+                path = staging / leaving.value.repository_path
+                try:
+                    path.unlink()
+                except OSError as error:
+                    return Err(
+                        f"The stored {stored_side} tree does not hold "
+                        f"{leaving.value.repository_path}: {error}"
+                    )
+                parent = path.parent
+                while parent != staging and not any(parent.iterdir()):
+                    parent.rmdir()
+                    parent = parent.parent
+            try:
+                write_tree_files(staging, arriving_files())
+            except DirdiffError as error:
+                return Err(str(error))
+            try:
+                # Atomic, so a reader sees no tree or a complete one.
+                staging.rename(rebuilt_path)
+            except OSError:
+                # A concurrent call rebuilt the same side first.
+                if not rebuilt_path.is_dir():
+                    raise
+            return trees
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
 
 
 class RoomLord:
@@ -775,6 +808,9 @@ class RoomLord:
         # hex SHA-256 of its source's tree identity. Written once, never
         # changed.
         self._trees_path = self._store_path / "trees"
+        # The rebuilt side of each Snapshot whose trees were asked for, at its
+        # hex id. Written once, never changed; nothing removes one yet.
+        self._rebuilt_path = self._store_path / "rebuilt"
         self._attachments_path = self._store_path / "attachments"
         database_path = self._database.engine.url.database
         if database_path is None or database_path == ":memory:":
@@ -857,6 +893,7 @@ class RoomLord:
             staging_path=self._staging_path,
             snapshots_path=self._snapshots_path,
             trees_path=self._trees_path,
+            rebuilt_path=self._rebuilt_path,
             attachments_path=self._attachments_path,
             lock_path=self._lock_path,
             thread_lock=self._thread_lock,
@@ -901,6 +938,7 @@ class RoomLord:
             staging_path=self._staging_path,
             snapshots_path=self._snapshots_path,
             trees_path=self._trees_path,
+            rebuilt_path=self._rebuilt_path,
             attachments_path=self._attachments_path,
             lock_path=self._lock_path,
             thread_lock=self._thread_lock,

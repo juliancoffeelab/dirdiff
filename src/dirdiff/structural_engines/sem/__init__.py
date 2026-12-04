@@ -1,3 +1,3 @@
-from dirdiff.structural_engines.sem.logic import sem_analyze
+from dirdiff.structural_engines.sem.logic import SemStructureEngine
 
-__all__ = ["sem_analyze"]
+__all__ = ["SemStructureEngine"]

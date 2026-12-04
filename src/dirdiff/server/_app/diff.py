@@ -1,5 +1,4 @@
 import logging
-import tempfile
 from http import HTTPStatus
 from pathlib import Path
 from typing import (
@@ -71,7 +70,6 @@ from dirdiff.structural_engines import (
     Structure,
     StructureEngineConfig,
     StructureUnavailable,
-    derive_structure,
     structure_engine,
 )
 from dirdiff.util import Err, Nothing, Ok, Option, Result, Some, catch, maybe
@@ -608,13 +606,12 @@ class DiffRoutes:
         params: Annotated[StructureQuery, Query()],
     ) -> Structure | StructureUnavailable:
         """Analyse both complete side trees of one Snapshot with the chosen
-        structure engine and serve the structure dirdiff derives.
+        structure engine and serve the structure it reports.
 
-        Analysis runs on every request; nothing is stored. A Snapshot whose
-        trees cannot be written, or whose analysis fails, is a normal answer,
-        `{kind: "unavailable", reason}` with status 200. An unknown Snapshot
-        id, and a Snapshot captured before trees were stored, is a bad
-        request.
+        A Snapshot whose trees cannot be had, or whose analysis fails, is a
+        normal answer, `{kind: "unavailable", reason}` with status 200. An
+        unknown Snapshot id, and a Snapshot captured before trees were stored,
+        is a bad request.
         """
         try:
             try:
@@ -651,42 +648,19 @@ class DiffRoutes:
         snapshot_key: UUID,
         config: StructureEngineConfig,
     ) -> Result[Structure, DirdiffError]:
-        """The derived structure, or why no analysis could be made. A Snapshot
-        that cannot be analysed at all raises instead, before anything is
-        written.
+        """The structure, or why no analysis could be made. A Snapshot that
+        cannot be analysed at all raises instead.
         """
-        files = list(room.manifested(snapshot_key))
-        match room.snapshot_tree(snapshot_key):
-            case Ok(value=tree):
+        match room.snapshot_trees(snapshot_key):
+            case Ok(value=(old_tree, new_tree)):
                 pass
             case Err(error=reason):
                 return Err(DirdiffError(reason))
-        if len(files) == 0:
+        if len(list(room.manifested(snapshot_key))) == 0:
             return Ok(Structure(kind="structure", items=[], relations=[]))
-
-        @catch(DirdiffError)
-        def analyse() -> Structure:
-            with tempfile.TemporaryDirectory(prefix="dirdiff-trees-") as trees:
-                old_tree = Path(trees) / "old"
-                new_tree = Path(trees) / "new"
-                old_tree.mkdir()
-                new_tree.mkdir()
-                room.write_trees(snapshot_key, tree, old_tree, new_tree)
-                return derive_structure(
-                    structure_engine(config)(old_tree, new_tree),
-                    old_paths=frozenset(
-                        left.value.as_posix()
-                        for left, _right, _meta in files
-                        if Some.present(left)
-                    ),
-                    new_paths=frozenset(
-                        right.value.as_posix()
-                        for _left, right, _meta in files
-                        if Some.present(right)
-                    ),
-                )
-
-        return analyse()
+        return catch(DirdiffError)(structure_engine(config).analyse)(
+            old_tree, new_tree
+        )
 
     @routes.get(
         "/api/file-diff",

@@ -1,4 +1,4 @@
-"""Reads sem's output into an `Analysis`. The sem quirks it relies on are
+"""Reads sem's output into a `Structure`. The sem quirks it relies on are
 stated where each is met.
 
 Output this module cannot read faithfully raises `DirdiffError`; it is never
@@ -7,33 +7,88 @@ corrected.
 
 from __future__ import annotations
 
+import pickle
+import zlib
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from dirdiff.engines import DirdiffError
 from dirdiff.structural_engines.base import (
-    Analysis,
-    Item,
     ItemLabel,
-    LineRange,
-    Pair,
-    Relation,
     RelationKind,
+    RelationStatus,
+    Structure,
+    StructureItem,
+    StructureItemSide,
+    StructureRelation,
 )
 from dirdiff.structural_engines.sem._logic.driver import (
     SemChange,
     SemGraph,
+    SemOutput,
     run_sem,
 )
 
-__all__ = ["sem_analyze"]
+__all__ = ["SemStructureEngine"]
 
 
-def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
-    """Raises `DirdiffError` with a message fit to show a person."""
-    output = run_sem(old, new)
+@dataclass(frozen=True, slots=True)
+class SemStructureEngine:
+    hide_cosmetic: bool
 
-    def graph_items(graph: SemGraph) -> dict[str, Item]:
-        items: dict[str, Item] = {}
+    def analyse(self, old: Path, new: Path) -> Structure:
+        return sem_analyze(old, new, hide_cosmetic=self.hide_cosmetic)
+
+
+# Keyed by the tree paths: a structural engine is given immutable trees, so a
+# path names one tree for as long as it exists. A failure is not cached. sem's
+# output is cached rather than the record so that every `hide_cosmetic` reads
+# one run.
+@lru_cache(maxsize=10)
+def _compressed_sem_output(old: Path, new: Path) -> bytes:
+    return zlib.compress(pickle.dumps(run_sem(old, new)))
+
+
+@dataclass(frozen=True, slots=True)
+class _Item:
+    """An engine entity has exactly one range; a File's free-code item has one
+    per chunk sem reported on this side, possibly none.
+    """
+
+    id: str
+    path: str
+    name: str
+    kind: str
+    parent: str | None
+    ranges: tuple[tuple[int, int], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Pair:
+    old_id: str
+    new_id: str
+    modified: bool
+    labels: frozenset[ItemLabel]
+
+
+type _Relation = tuple[str, str, RelationKind]
+
+
+def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Structure:
+    """Raises `DirdiffError` with a message fit to show a person.
+
+    The record keeps every item whose status shows a change, the far items a
+    relation from one reaches, and the ancestors of both. A pair's parent is
+    compared after the old parent is mapped through the pairing. A relation's
+    identity is its source key, target key and kind, so relations of a renamed
+    or moved item stay unchanged.
+    """
+    output = pickle.loads(zlib.decompress(_compressed_sem_output(old, new)))
+    assert isinstance(output, SemOutput), output
+
+    def graph_items(graph: SemGraph) -> dict[str, _Item]:
+        items: dict[str, _Item] = {}
         for entity in graph["entities"]:
             if entity["id"] in items:
                 raise DirdiffError(f"sem graph reports {entity['id']!r} twice")
@@ -45,13 +100,13 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
                     f"sem graph reports lines {entity['startLine']}-{entity['endLine']}"
                     f" for {entity['id']!r}"
                 )
-            items[entity["id"]] = Item(
+            items[entity["id"]] = _Item(
                 id=entity["id"],
                 path=entity["filePath"],
                 name=entity["name"],
                 kind=entity["entityType"],
                 parent=entity.get("parentId"),
-                ranges=(LineRange(entity["startLine"], entity["endLine"]),),
+                ranges=((entity["startLine"], entity["endLine"]),),
             )
         for item in items.values():
             if item.parent is not None and item.parent not in items:
@@ -61,9 +116,9 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
         return items
 
     def graph_relations(
-        graph: SemGraph, items: dict[str, Item]
-    ) -> tuple[Relation, ...]:
-        relations: list[Relation] = []
+        graph: SemGraph, items: dict[str, _Item]
+    ) -> list[_Relation]:
+        relations: list[_Relation] = []
         for edge in graph["edges"]:
             kind: RelationKind = edge["refType"]
             if kind == "":
@@ -73,10 +128,8 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
                     f"sem graph edge {edge['fromEntity']!r} -> {edge['toEntity']!r}"
                     " names a missing entity"
                 )
-            relations.append(
-                Relation(edge["fromEntity"], edge["toEntity"], kind)
-            )
-        return tuple(relations)
+            relations.append((edge["fromEntity"], edge["toEntity"], kind))
+        return relations
 
     old_items = graph_items(output.old_graph)
     new_items = graph_items(output.new_graph)
@@ -100,7 +153,7 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
     # entity of a change with both sides is found by old path, old name and
     # old line range. A null `oldFilePath` or `oldEntityName` means the same
     # as the new one: sem sets an old path only for a renamed File.
-    pairs: list[Pair] = []
+    pairs: list[_Pair] = []
     claimed_old: set[str] = set()
     claimed_new: set[str] = set()
 
@@ -135,7 +188,7 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
                     for item in old_items.values()
                     if item.path == path
                     and item.name == name
-                    and (item.ranges[0].start, item.ranges[0].end) == span
+                    and item.ranges[0] == span
                 ]
                 if len(found) != 1:
                     raise DirdiffError(
@@ -166,7 +219,7 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
                 if modified and not renamed and structural is False:
                     labels.add("cosmetic")
                 pairs.append(
-                    Pair(
+                    _Pair(
                         old_id=old_id,
                         new_id=change["entityId"],
                         modified=modified,
@@ -203,7 +256,7 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
             and item_id not in claimed_new
         ):
             pairs.append(
-                Pair(
+                _Pair(
                     old_id=item_id,
                     new_id=item_id,
                     modified=False,
@@ -232,14 +285,14 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
                 f"sem reports free code in {new_path!r}, absent on both sides"
             )
         free.setdefault(key, []).append(change)
-    for side in (0, 1):
-        paths = [key[side] for key in free if key[side] is not None]
+    for index in (0, 1):
+        paths = [key[index] for key in free if key[index] is not None]
         if len(set(paths)) != len(paths):
             raise DirdiffError(
                 "sem reports free code of one File under two pairings"
             )
     for (old_free, new_free), changes in free.items():
-        for items, free_path, ranges in (
+        for side_items, free_path, ranges in (
             (
                 old_items,
                 old_free,
@@ -262,16 +315,16 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
             if free_path is None:
                 continue
             item_id = f"{free_path}::free-code"
-            if item_id in items:
+            if item_id in side_items:
                 raise DirdiffError(f"sem graph already has {item_id!r}")
-            line_ranges: list[LineRange] = []
+            line_ranges: list[tuple[int, int]] = []
             for start, end in ranges:
                 if start is None or end is None or not end >= start - 1 >= 0:
                     raise DirdiffError(
                         f"sem orphan in {free_path!r} has lines {start}-{end}"
                     )
-                line_ranges.append(LineRange(start, end))
-            items[item_id] = Item(
+                line_ranges.append((start, end))
+            side_items[item_id] = _Item(
                 id=item_id,
                 path=free_path,
                 name="free code",
@@ -282,7 +335,7 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
         if old_free is not None and new_free is not None:
             cosmetic = all(c["structuralChange"] is False for c in changes)
             pairs.append(
-                Pair(
+                _Pair(
                     old_id=f"{old_free}::free-code",
                     new_id=f"{new_free}::free-code",
                     modified=True,
@@ -294,7 +347,7 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
         # dirdiff's filter, not a sem option: a change sem judged
         # non-structural is no change at all.
         pairs = [
-            Pair(
+            _Pair(
                 old_id=pair.old_id,
                 new_id=pair.new_id,
                 modified=False,
@@ -305,12 +358,136 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Analysis:
             for pair in pairs
         ]
 
-    return Analysis(
-        old_items=tuple(old_items.values()),
-        new_items=tuple(new_items.values()),
-        old_relations=old_relations,
-        new_relations=new_relations,
-        pairs=tuple(pairs),
-        unfollowed_old=unfollowed_old,
-        unfollowed_new=unfollowed_new,
+    pair_of_old = {pair.old_id: pair for pair in pairs}
+    paired_new = {pair.new_id for pair in pairs}
+
+    def old_key(item_id: str) -> str:
+        pair = pair_of_old.get(item_id)
+        return f"new:{pair.new_id}" if pair is not None else f"old:{item_id}"
+
+    def side(item: _Item, parent: str | None) -> StructureItemSide:
+        return StructureItemSide(
+            path=item.path, parent=parent, ranges=list(item.ranges)
+        )
+
+    items: dict[str, StructureItem] = {}
+    for pair in pairs:
+        old_item = old_items[pair.old_id]
+        new_item = new_items[pair.new_id]
+        assert old_item.kind == new_item.kind, (old_item, new_item)
+        old_parent = (
+            None if old_item.parent is None else old_key(old_item.parent)
+        )
+        new_parent = (
+            None if new_item.parent is None else f"new:{new_item.parent}"
+        )
+        renamed = old_item.name != new_item.name
+        item_key = f"new:{new_item.id}"
+        items[item_key] = StructureItem(
+            key=item_key,
+            kind=new_item.kind,
+            name=new_item.name,
+            old_name=old_item.name if renamed else None,
+            old=side(old_item, old_parent),
+            new=side(new_item, new_parent),
+            moved=old_item.path != new_item.path or old_parent != new_parent,
+            renamed=renamed,
+            modified=pair.modified,
+            labels=sorted(pair.labels),
+            unfollowed=False,
+        )
+    for old_item in old_items.values():
+        if old_item.id in pair_of_old:
+            continue
+        item_key = f"old:{old_item.id}"
+        parent = None if old_item.parent is None else old_key(old_item.parent)
+        items[item_key] = StructureItem(
+            key=item_key,
+            kind=old_item.kind,
+            name=old_item.name,
+            old_name=None,
+            old=side(old_item, parent),
+            new=None,
+            moved=False,
+            renamed=False,
+            modified=False,
+            labels=[],
+            unfollowed=old_item.id in unfollowed_old,
+        )
+    for new_item in new_items.values():
+        if new_item.id in paired_new:
+            continue
+        item_key = f"new:{new_item.id}"
+        parent = None if new_item.parent is None else f"new:{new_item.parent}"
+        items[item_key] = StructureItem(
+            key=item_key,
+            kind=new_item.kind,
+            name=new_item.name,
+            old_name=None,
+            old=None,
+            new=side(new_item, parent),
+            moved=False,
+            renamed=False,
+            modified=False,
+            labels=[],
+            unfollowed=new_item.id in unfollowed_new,
+        )
+    changed = {
+        item_key
+        for item_key, item in items.items()
+        if ((item.old is None or item.new is None) and not item.unfollowed)
+        or item.moved
+        or item.renamed
+        or item.modified
+        or len(item.labels) > 0
+    }
+
+    old_identities: set[_Relation] = {
+        (old_key(source), old_key(target), kind)
+        for source, target, kind in old_relations
+    }
+    new_identities: set[_Relation] = {
+        (f"new:{source}", f"new:{target}", kind)
+        for source, target, kind in new_relations
+    }
+    relations: list[StructureRelation] = []
+    reached: set[str] = set()
+    for identity in sorted(old_identities | new_identities):
+        source, target, kind = identity
+        if source not in changed and target not in changed:
+            continue
+        status: RelationStatus = (
+            "unchanged"
+            if identity in old_identities and identity in new_identities
+            else "unfollowed"
+            if items[source].unfollowed or items[target].unfollowed
+            else "removed"
+            if identity in old_identities
+            else "added"
+        )
+        relations.append(
+            StructureRelation(
+                source=source, target=target, kind=kind, status=status
+            )
+        )
+        reached.update((source, target))
+
+    # Every kept item's ancestors on both sides are kept too, so a kept
+    # `parent` always names a kept item.
+    kept: set[str] = set()
+    pending = [*changed, *reached]
+    while len(pending) > 0:
+        item_key = pending.pop()
+        if item_key in kept:
+            continue
+        kept.add(item_key)
+        for item_side in (items[item_key].old, items[item_key].new):
+            if item_side is not None and item_side.parent is not None:
+                pending.append(item_side.parent)
+    return Structure(
+        kind="structure",
+        items=[
+            item for item_key, item in sorted(items.items()) if item_key in kept
+        ],
+        relations=relations,
     )
