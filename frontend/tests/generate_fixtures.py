@@ -9,7 +9,8 @@ This script writes generated fixtures only; it does not change presets or snapsh
 import json
 from pathlib import Path
 
-from dirdiff.engines import DiffSide, GumTreeDiffEngine
+from dirdiff.engines import DiffSide
+from dirdiff.engines.gumtree.logic import GumTreeDiffEngine
 from dirdiff.rendering import enrich_rows_for_display
 
 __all__: list[str] = []

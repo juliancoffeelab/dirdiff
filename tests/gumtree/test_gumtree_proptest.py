@@ -6,11 +6,12 @@ from helpers import tool_json
 from hypothesis import given
 from hypothesis import strategies as st
 
-from dirdiff.engines import (
-    GumTreeJson,
-    build_gumtree_rows_from_json,
+from dirdiff.engines.gumtree._logic.driver import GumTreeJson
+from dirdiff.engines.gumtree.logic import build_gumtree_rows_from_json
+from dirdiff.rendering.base import (
+    highlight_lines_for_path,
+    weave_decorated_parts,
 )
-from dirdiff.rendering import highlight_lines_for_path, weave_decorated_parts
 
 __all__: list[str] = []
 

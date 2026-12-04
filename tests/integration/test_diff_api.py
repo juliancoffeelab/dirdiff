@@ -18,7 +18,7 @@ from dirdiff.db import (
     open_sqlite_engine,
 )
 from dirdiff.room_lord import RoomLord
-from dirdiff.server import create_app
+from dirdiff.server.app import create_app
 from dirdiff.util import JsonValue
 
 

@@ -61,7 +61,6 @@ FILE_STATUS_BY_CHANGE_TYPE: dict[
 
 __all__ = [
     "ManifestPath",
-    "RepoManifest",
     "build_lazy_info_for_paths",
     "build_repo_manifest_for_paths",
     "file_kind_for_change_type",

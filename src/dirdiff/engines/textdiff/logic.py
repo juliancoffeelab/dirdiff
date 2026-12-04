@@ -15,6 +15,8 @@ from dirdiff.engines.base import (
 
 __all__ = [
     "TextDiffEngine",
+]
+__for_test__ = [
     "text_diff_summary",
 ]
 

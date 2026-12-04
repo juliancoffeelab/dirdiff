@@ -4,6 +4,8 @@ from helpers import ToolText, tool_json
 from dirdiff.engines import (
     DiffSide,
     DirdiffError,
+)
+from dirdiff.engines.gumtree.logic import (
     GumTreeDiffEngine,
     build_gumtree_rows_from_json,
 )

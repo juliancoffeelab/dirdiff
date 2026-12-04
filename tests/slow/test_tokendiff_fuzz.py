@@ -10,8 +10,8 @@ from dirdiff.engines import (
     DiffEngineRow,
     DiffSide,
     InlineToken,
-    TokenDiffEngine,
 )
+from dirdiff.engines.tokendiff.logic import TokenDiffEngine
 
 PRESETS_ROOT = Path(__file__).parents[1] / "presets" / "diff"
 MUTANTS_PER_SOURCE = 20

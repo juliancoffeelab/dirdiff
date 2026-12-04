@@ -6,12 +6,12 @@ import pytest
 from _pytest.mark.structures import ParameterSet
 
 from dirdiff.engines import (
-    DiffEngineResult,
     DiffEngineRow,
     DiffSide,
     InlineToken,
-    TokenDiffEngine,
 )
+from dirdiff.engines.base import DiffEngineResult
+from dirdiff.engines.tokendiff.logic import TokenDiffEngine
 
 PRESETS_ROOT = Path(__file__).parents[1] / "presets" / "diff"
 Side = Literal["left", "right"]

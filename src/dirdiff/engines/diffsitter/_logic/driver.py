@@ -13,8 +13,11 @@ from dirdiff.engines.base import DirdiffError
 __all__ = [
     "DiffsitterJson",
     "DiffsitterUnsupportedError",
-    "is_diffsitter_json",
     "run_diffsitter_json",
+]
+__for_test__ = [
+    "DiffsitterJson",
+    "is_diffsitter_json",
 ]
 
 DIFFSITTER_BIN_ENV = "DIRDIFF_DIFFSITTER_BIN"

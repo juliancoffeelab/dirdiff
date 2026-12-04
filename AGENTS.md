@@ -127,8 +127,11 @@ live in skills under `.agents/skills/`.
   from its submodules.
 - Tests are the exception, because Python offers no better way to reach what
   they check: a test may import a package's public submodules and read private
-  attributes or call private methods. A private `_x` package stays closed to
-  tests too, and the ban on patching still holds.
+  attributes or call private methods. Beyond a module's `__all__`, a test
+  imports only names that module lists in `__for_test__`, which holds names
+  defined there; a private `_x` module offers tests nothing else. An agent adds
+  a `__for_test__` entry only with the user's approval. The ban on patching
+  still holds.
 - A top-level package's shared contracts, types, helpers, and invariants belong
   in its `base.py`. Modules anywhere inside that top-level package import those
   internals from its `base.py`, not from the package facade.
@@ -141,7 +144,8 @@ live in skills under `.agents/skills/`.
   one file. Their module interface is their package interface, so other
   top-level packages import them directly.
 - A Python module defines `__all__`, listing the items actually used outside
-  that module. Empty private `_x/__init__.py` files are the sole exception.
+  that module by code other than tests. Empty private `_x/__init__.py` files
+  are the sole exception.
 - Database access goes through Python DSL operations: no ORM, no raw SQL.
   Database design satisfies Second Normal Form or better.
 

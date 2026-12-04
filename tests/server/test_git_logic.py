@@ -3,6 +3,8 @@ import pytest
 from dirdiff.engines import (
     DiffSide,
     DirdiffError,
+)
+from dirdiff.engines.base import (
     GitWordBoundaryCustom,
     GitWordBoundaryDefault,
     GitWordBoundaryLanguage,

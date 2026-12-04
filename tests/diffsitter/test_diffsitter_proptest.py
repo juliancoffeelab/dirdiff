@@ -5,8 +5,12 @@ from helpers import tool_json
 from hypothesis import given
 from hypothesis import strategies as st
 
-from dirdiff.engines import DiffsitterJson, build_diffsitter_rows_from_json
-from dirdiff.rendering import highlight_lines_for_path, weave_decorated_parts
+from dirdiff.engines.diffsitter._logic.driver import DiffsitterJson
+from dirdiff.engines.diffsitter.logic import build_diffsitter_rows_from_json
+from dirdiff.rendering.base import (
+    highlight_lines_for_path,
+    weave_decorated_parts,
+)
 
 __all__: list[str] = []
 

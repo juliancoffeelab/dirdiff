@@ -31,6 +31,9 @@ from dirdiff.structural_engines.sem._logic.driver import (
 )
 
 __all__ = ["SemStructureEngine"]
+__for_test__ = [
+    "sem_analyze",
+]
 
 
 @dataclass(frozen=True, slots=True)

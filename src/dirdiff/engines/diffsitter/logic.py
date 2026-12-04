@@ -16,15 +16,12 @@ from dirdiff.engines.base import (
 from dirdiff.engines.diffsitter._logic.driver import (
     DiffsitterJson,
     DiffsitterUnsupportedError,
-    is_diffsitter_json,
     run_diffsitter_json,
 )
 
-__all__ = [
-    "DiffsitterDiffEngine",
-    "DiffsitterJson",
+__all__ = ["DiffsitterDiffEngine"]
+__for_test__ = [
     "build_diffsitter_rows_from_json",
-    "is_diffsitter_json",
 ]
 
 type DiffsitterRowStatus = Literal["equal", "insert", "delete"]

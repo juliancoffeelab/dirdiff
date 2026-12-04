@@ -7,16 +7,14 @@ from dirdiff.engines import (
     DiffSide,
     InlineToken,
     InlineTokenStatus,
-    TextDiffEngine,
-    text_diff_summary,
 )
-from dirdiff.formats import try_decode_text
+from dirdiff.engines.textdiff.logic import TextDiffEngine, text_diff_summary
+from dirdiff.formats.base import try_decode_text
 from dirdiff.rendering import (
     SyntaxClass,
-    SyntaxSpan,
     enrich_rows_for_display,
-    weave_decorated_parts,
 )
+from dirdiff.rendering.base import SyntaxSpan, weave_decorated_parts
 from dirdiff.util import Ok
 
 

@@ -33,25 +33,28 @@ from dirdiff.change_source import (
     GitRepository,
     ManifestPath,
     RefChoices,
-    RepoManifest,
     build_repo_manifest_for_paths,
     ref_choices,
 )
+from dirdiff.change_source.base import RepoManifest
 from dirdiff.engines import (
     DiffEngineProtocol,
     DiffSide,
-    DiffsitterDiffEngine,
-    DiffsitterJson,
     DiffSummary,
-    DifftasticDiffEngine,
-    DifftasticJson,
-    GumTreeDiffEngine,
-    GumTreeJson,
-    TextDiffEngine,
-    is_diffsitter_json,
-    is_difftastic_json,
-    is_gumtree_json,
 )
+from dirdiff.engines.diffsitter._logic.driver import (
+    DiffsitterJson,
+    is_diffsitter_json,
+)
+from dirdiff.engines.diffsitter.logic import DiffsitterDiffEngine
+from dirdiff.engines.difftastic._logic.driver import (
+    DifftasticJson,
+    is_difftastic_json,
+)
+from dirdiff.engines.difftastic.logic import DifftasticDiffEngine
+from dirdiff.engines.gumtree._logic.driver import GumTreeJson, is_gumtree_json
+from dirdiff.engines.gumtree.logic import GumTreeDiffEngine
+from dirdiff.engines.textdiff.logic import TextDiffEngine
 from dirdiff.rendering import (
     DiffRow,
     FoldHint,

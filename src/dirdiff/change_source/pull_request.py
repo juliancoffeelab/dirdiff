@@ -19,8 +19,10 @@ LOGGER = logging.getLogger(__name__)
 
 __all__ = [
     "PreparedPullRequest",
-    "parse_gitlab_merge_request_url",
     "prepare_pull_request",
+]
+__for_test__ = [
+    "parse_gitlab_merge_request_url",
     "repo_key",
     "repo_key_from_git_url",
 ]

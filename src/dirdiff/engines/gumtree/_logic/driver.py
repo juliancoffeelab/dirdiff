@@ -14,8 +14,11 @@ __all__ = [
     "GumTreeJson",
     "GumTreeUnsupportedError",
     "gumtree_executable_for_cwd",
-    "is_gumtree_json",
     "run_gumtree_json",
+]
+__for_test__ = [
+    "GumTreeJson",
+    "is_gumtree_json",
 ]
 
 # When set, it is authoritative: a missing file is an error, no other location

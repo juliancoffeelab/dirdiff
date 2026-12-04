@@ -26,9 +26,7 @@ __all__ = [
     "GitColorMovedWs",
     "GitEngineConfig",
     "GitWordBoundary",
-    "GitWordBoundaryCustom",
     "GitWordBoundaryDefault",
-    "GitWordBoundaryLanguage",
     "GitWordBoundaryMode",
     "GumTreeEngineConfig",
     "GumTreeMatcher",
@@ -39,6 +37,10 @@ __all__ = [
     "TokenDiffEngineConfig",
     "UnpairedMove",
     "git_executable",
+]
+__for_test__ = [
+    "GitWordBoundaryCustom",
+    "GitWordBoundaryLanguage",
 ]
 
 

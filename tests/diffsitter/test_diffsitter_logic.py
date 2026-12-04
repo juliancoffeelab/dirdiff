@@ -2,8 +2,8 @@ import pytest
 
 from dirdiff.engines import (
     DiffSide,
-    DiffsitterDiffEngine,
 )
+from dirdiff.engines.diffsitter.logic import DiffsitterDiffEngine
 
 __all__: list[str] = []
 

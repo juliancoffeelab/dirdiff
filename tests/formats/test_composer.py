@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from dirdiff.engines import TextDiffEngine
+from dirdiff.engines.textdiff.logic import TextDiffEngine
 from dirdiff.formats import (
-    BLOB_BAY_KEY,
     ComposeContext,
     Composer,
 )
+from dirdiff.formats.base import BLOB_BAY_KEY
 from dirdiff.util import maybe
 
 

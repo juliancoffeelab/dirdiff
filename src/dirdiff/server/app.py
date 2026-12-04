@@ -45,9 +45,11 @@ from dirdiff.server.base import (
 )
 
 __all__ = [
-    "create_app",
     "development_uvicorn_entrypoint",
     "release_uvicorn_entrypoint",
+]
+__for_test__ = [
+    "create_app",
 ]
 
 LOGGER = logging.getLogger(__name__)

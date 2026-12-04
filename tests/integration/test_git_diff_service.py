@@ -4,7 +4,7 @@ from pathlib import Path
 from helpers import TextDiffService
 
 from dirdiff.change_source import GitChangeSource, GitRepository
-from dirdiff.engines import TextDiffEngine
+from dirdiff.engines.textdiff.logic import TextDiffEngine
 from dirdiff.formats import ComposeContext, Composer
 from dirdiff.util import Nothing, Ok, Some
 

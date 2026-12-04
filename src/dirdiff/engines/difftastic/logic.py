@@ -17,7 +17,6 @@ from dirdiff.engines.base import (
 from dirdiff.engines.difftastic._logic.driver import (
     DifftasticJson,
     DifftasticJsonSide,
-    is_difftastic_json,
     run_difftastic_json,
 )
 
@@ -25,11 +24,9 @@ type DifftasticRowStatus = Literal["equal", "insert", "delete"]
 type _DifftasticNovelStatus = Literal["insert", "delete"]
 type _DifftasticPartitionStatus = Literal["synthesised", "insert", "delete"]
 
-__all__ = [
-    "DifftasticDiffEngine",
-    "DifftasticJson",
+__all__ = ["DifftasticDiffEngine"]
+__for_test__ = [
     "difftastic_rows_from_json",
-    "is_difftastic_json",
 ]
 
 

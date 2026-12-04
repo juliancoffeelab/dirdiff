@@ -30,15 +30,12 @@ from dirdiff.engines.gumtree._logic.driver import (
     GumTreeJson,
     GumTreeUnsupportedError,
     gumtree_executable_for_cwd,
-    is_gumtree_json,
     run_gumtree_json,
 )
 
-__all__ = [
-    "GumTreeDiffEngine",
-    "GumTreeJson",
+__all__ = ["GumTreeDiffEngine"]
+__for_test__ = [
     "build_gumtree_rows_from_json",
-    "is_gumtree_json",
 ]
 
 

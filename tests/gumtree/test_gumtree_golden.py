@@ -4,7 +4,7 @@ import pytest
 from helpers import GoldenJsonSnapshotExtension, tool_json
 from syrupy.assertion import SnapshotAssertion
 
-from dirdiff.engines import build_gumtree_rows_from_json
+from dirdiff.engines.gumtree.logic import build_gumtree_rows_from_json
 
 PRESETS_ROOT = Path(__file__).parents[1] / "presets" / "gumtree"
 GOLDEN_ROOT = Path(__file__).parents[1] / "golden" / "gumtree"

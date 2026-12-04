@@ -14,11 +14,10 @@ DFT_GRAPH_LIMIT = "10000000"
 # Whole-file context: row building needs every line in the alignment.
 DFT_CONTEXT_LINES = "100000000"
 
-__all__ = [
+__all__ = ["DifftasticJson", "DifftasticJsonSide", "run_difftastic_json"]
+__for_test__ = [
     "DifftasticJson",
-    "DifftasticJsonSide",
     "is_difftastic_json",
-    "run_difftastic_json",
 ]
 
 type DifftasticAlignedPairJson = list[int | None]

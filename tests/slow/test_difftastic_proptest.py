@@ -14,7 +14,7 @@ from tree_sitter import Language, Node, Parser
 from dirdiff.change_source import GitChangeSource, GitRepository
 from dirdiff.engines import DiffEngineRow
 from dirdiff.engines.difftastic.logic import difftastic_rows_from_json
-from dirdiff.formats import try_decode_text
+from dirdiff.formats.base import try_decode_text
 from dirdiff.util import Ok
 
 PRESETS_ROOT = Path(__file__).parents[1] / "presets" / "diff"

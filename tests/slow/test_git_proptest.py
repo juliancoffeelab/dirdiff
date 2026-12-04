@@ -8,16 +8,16 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from dirdiff.engines import (
-    DiffEngineResult,
     DiffSide,
     GitAlgorithm,
     GitColorMoved,
     GitColorMovedWs,
-    GitDiffEngine,
     InlineTokenStatus,
     UnpairedMove,
     git_executable,
 )
+from dirdiff.engines.base import DiffEngineResult
+from dirdiff.engines.git.logic import GitDiffEngine
 from dirdiff.rendering import enrich_rows_for_display
 
 __all__: list[str] = []

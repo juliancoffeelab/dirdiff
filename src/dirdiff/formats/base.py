@@ -19,7 +19,6 @@ from dirdiff.rendering import (
 from dirdiff.util import Err, Nothing, Ok, Option, Result, Some
 
 __all__ = [
-    "BLOB_BAY_KEY",
     "FLATFILE_BAY_KEY",
     "IMAGE_BAY_KEY",
     "IMAGE_FACTS_BAY_KEY",
@@ -47,6 +46,9 @@ __all__ = [
     "text_kind_payload",
     "try_decode_text",
     "whole_file_change",
+]
+__for_test__ = [
+    "BLOB_BAY_KEY",
 ]
 
 

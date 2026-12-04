@@ -23,7 +23,6 @@ from dirdiff.change_source.git import (
 )
 from dirdiff.change_source.manifest import (
     ManifestPath,
-    RepoManifest,
     build_lazy_info_for_paths,
     build_repo_manifest_for_paths,
     file_kind_for_change_type,
@@ -59,7 +58,6 @@ __all__ = [
     "PresetCatalogDir",
     "PresetChangeSource",
     "RefChoices",
-    "RepoManifest",
     "WorkspaceChanges",
     "build_lazy_info_for_paths",
     "build_repo_manifest_for_paths",

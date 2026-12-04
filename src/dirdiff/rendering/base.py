@@ -28,8 +28,10 @@ __all__ = [
     "DiffRow",
     "FoldHint",
     "SyntaxClass",
-    "SyntaxSpan",
     "enrich_rows_for_display",
+]
+__for_test__ = [
+    "SyntaxSpan",
     "highlight_lines_for_path",
     "weave_decorated_parts",
 ]

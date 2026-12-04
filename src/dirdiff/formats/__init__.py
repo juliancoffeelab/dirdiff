@@ -1,12 +1,10 @@
 from dirdiff.formats.base import (
-    BLOB_BAY_KEY,
     BayContext,
     ComposeContext,
     ImageBay,
     MediaSide,
     TextBay,
     media_ref,
-    try_decode_text,
 )
 from dirdiff.formats.composer import (
     Composer,
@@ -15,7 +13,6 @@ from dirdiff.formats.composer import (
 )
 
 __all__ = [
-    "BLOB_BAY_KEY",
     "BayContext",
     "ComposeContext",
     "Composer",
@@ -24,6 +21,5 @@ __all__ = [
     "TextBay",
     "media_ref",
     "read_captured_link",
-    "try_decode_text",
     "write_captured_link",
 ]

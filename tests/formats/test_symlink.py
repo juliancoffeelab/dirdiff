@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from dirdiff.change_source import CapturedLink
-from dirdiff.engines import TextDiffEngine
+from dirdiff.engines.textdiff.logic import TextDiffEngine
 from dirdiff.formats import ComposeContext, Composer
 from dirdiff.util import maybe
 
