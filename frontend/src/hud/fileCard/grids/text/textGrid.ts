@@ -159,7 +159,7 @@ export function createTextGrid(context: {
     svg.setAttribute("aria-hidden", "true");
     // Static filter markup: dilation minus the source produces only the outer
     // edge of each group's union, so touching lines have no internal borders.
-    svg.innerHTML = `<defs><filter id="${moveOutlineId}" x="-5%" y="-5%" width="110%" height="110%"><feMorphology in="SourceAlpha" operator="dilate" radius="1" result="expanded"/><feComposite in="expanded" in2="SourceAlpha" operator="out" result="edge"/><feFlood flood-color="#a56abd"/><feComposite in2="edge" operator="in"/></filter></defs>`;
+    svg.innerHTML = `<defs><filter id="${moveOutlineId}" x="-5%" y="-5%" width="110%" height="110%"><feMorphology in="SourceAlpha" operator="dilate" radius="1" result="expanded"/><feComposite in="expanded" in2="SourceAlpha" operator="out" result="edge"/><feFlood style="flood-color: var(--purple)"/><feComposite in2="edge" operator="in"/></filter></defs>`;
     const origin = root.getBoundingClientRect();
     const groups = new Map<string, SVGGElement>();
     for (const move of moves) {
