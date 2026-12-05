@@ -30,11 +30,12 @@ build `SERVER/api/agent/onboard?` plus one of (`project_id` from
 
 1. `capture`, `threads`, then `show` each Thread `waiting on author` or
    `both`.
-2. A finding that asks for a change authorises that change. Make it, commit,
-   `capture`, and answer on that Thread at once, before the next finding. A
-   fix that lands later is answered the same way, when it lands.
+2. A finding that asks for a change authorises that change. Make it,
+   `capture`, and answer on that Thread at once, before the next finding.
+   Commit when the human requested committing. A fix that lands later is
+   answered the same way, when it lands.
 3. Every answer starts with one word and stays short:
-   - `Fixed:` code changed and is committed; what the reader will see, where.
+   - `Fixed:` code changed; what the reader will see, where.
    - `Not changed:` you disagree or cannot; what you checked and why.
    - `Question:` the finding is a question, or the change alters behavior,
      architecture, scope or an invariant. One question, with your

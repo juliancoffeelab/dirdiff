@@ -26,9 +26,6 @@ Evidence counts only for the content it covered.
   does. Commits answering a review round are folded into what they correct.
 - **Checks:** the commands, their result, the revision. `make fullcheck` covers
   everything; fewer checks are named with what they leave out.
-- **Seen in the browser:** the human looked at the visible changes in the
-  running HUD; quote them, or list what to open. "None" when nothing visible
-  changed.
 - **Approvals:** every fallback, new test, new helper, new module and changed
   test expectation has the human's approval; quote it.
 
@@ -42,7 +39,7 @@ The first line of the reply, in one of these shapes with the real numbers:
 ❓ NOT VERIFIED · abc1234 · 21 findings, 21 resolved, 0 open · reviewer has not confirmed
 ```
 
-✅ needs all six supported; any failed item gives ❌; otherwise any unverified
+✅ needs all five supported; any failed item gives ❌; otherwise any unverified
 item gives ❓. Then one line per item with its mark and evidence, and for each
 ❌ or ❓ the next action and who takes it. Post the same verdict as a
 whole-review Thread.
