@@ -19,89 +19,11 @@ import {
   type ReviewId,
   type ReviewThread,
 } from "../../api/api";
+import { TextComposer } from "../../comp/TextComposer";
 import { ErrorPanel } from "../../comp/Toasts";
 import { assert, expect } from "../../utils";
 import type { NewThreadDraft, ReviewDraft } from "./drafts";
 import type { ActiveCommentInput, ActiveThreadPanel } from "./Review";
-
-type TextareaEvent<E extends Event> = E & {
-  currentTarget: HTMLTextAreaElement;
-};
-
-// Pasting or dropping files into a Comment textarea uploads them and inserts
-// their image references. The upload finishes after the user may have typed,
-// so the references go in at the selection as it stands then, and reach the
-// draft through the textarea's own input handler, the one path that changes a
-// body. They go in only while the draft the paste went into is still there,
-// and, for a textarea that outlives its draft (a reply's), only until the user
-// ends that draft, which `forget()` records: a draft begun after the paste
-// would otherwise be recreated by it.
-function createImageInsertion(
-  uploadImages: (files: readonly File[]) => Promise<string | null>,
-  draftId: () => ReviewId | null,
-): {
-  onPaste(event: TextareaEvent<ClipboardEvent>): void;
-  onDragOver(event: TextareaEvent<DragEvent>): void;
-  onDrop(event: TextareaEvent<DragEvent>): void;
-  forget(): void;
-} {
-  let generation = 0;
-  function insert(
-    event: TextareaEvent<ClipboardEvent | DragEvent>,
-    files: FileList | undefined,
-  ): void {
-    if (files === undefined || files.length === 0) {
-      return;
-    }
-    event.preventDefault();
-    const textarea = event.currentTarget;
-    // Pasting into an input with no draft yet starts one when the references
-    // go in, so only a draft that existed at the paste is required to remain.
-    const pastedInto = draftId();
-    const pastedGeneration = generation;
-    // A throw here reaches the unhandled-rejection Toast.
-    void uploadImages([...files]).then((markdown) => {
-      if (markdown === null) {
-        return;
-      }
-      if (
-        !textarea.isConnected ||
-        textarea.disabled ||
-        generation !== pastedGeneration ||
-        (pastedInto !== null && draftId() !== pastedInto)
-      ) {
-        throw new Error(
-          `The Comment input was closed or discarded during the image upload. Paste this where the image belongs: ${markdown}`,
-        );
-      }
-      textarea.setRangeText(
-        markdown,
-        textarea.selectionStart,
-        textarea.selectionEnd,
-        "end",
-      );
-      textarea.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  }
-  return {
-    onPaste(event) {
-      insert(event, event.clipboardData?.files);
-    },
-    onDragOver(event) {
-      // Without this the browser does not deliver a file drop to the textarea
-      // and opens the file instead.
-      if (event.dataTransfer?.types.includes("Files") === true) {
-        event.preventDefault();
-      }
-    },
-    onDrop(event) {
-      insert(event, event.dataTransfer?.files);
-    },
-    forget() {
-      generation += 1;
-    },
-  };
-}
 
 export function CommentInput(props: {
   drafts: Accessor<readonly ReviewDraft[]>;
@@ -138,10 +60,6 @@ export function CommentInput(props: {
     const current = draft();
     return current !== null && props.submittingDraftIds().has(current.draft_id);
   });
-  const imageInsertion = createImageInsertion(
-    props.uploadImages,
-    () => draft()?.draft_id ?? null,
-  );
   const mount = createMemo(() => {
     const active = props.active();
     return active?.mount ?? document.body;
@@ -184,95 +102,39 @@ export function CommentInput(props: {
               </ErrorPanel>
             )}
           </Show>
-          <form
+          <TextComposer
             class="comment-floater-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const current = draft();
-              assert(
-                current !== null,
-                "Comment input requires its persisted draft.",
+            label="Comment"
+            placeholder="Write a comment…"
+            submitLabel="Comment"
+            discardLabel="Discard"
+            value={draft()?.body ?? ""}
+            draftId={draft()?.draft_id ?? null}
+            disabled={props.draftError() !== null}
+            submittable={props.reviewAvailable()}
+            submitting={submitting()}
+            discardable={props.draftError() === null}
+            onChange={(body) => {
+              const current = expect(
+                draft(),
+                "Review input requires its active draft.",
               );
-              if (
-                props.draftError() !== null ||
-                !props.reviewAvailable() ||
-                props.submittingDraftIds().has(current.draft_id)
-              ) {
-                return;
-              }
-              void props.onSubmit(current.draft_id);
+              return props.onDraftChange({ ...current, body });
             }}
-          >
-            <label class="comment-floater-field">
-              <span>Comment</span>
-              <textarea
-                rows="5"
-                value={draft()?.body ?? ""}
-                disabled={props.draftError() !== null || submitting()}
-                onInput={(event) => {
-                  const current = draft();
-                  assert(
-                    current !== null,
-                    "Review input requires its active draft.",
-                  );
-                  if (
-                    !props.onDraftChange({
-                      ...current,
-                      body: event.currentTarget.value,
-                    })
-                  ) {
-                    event.currentTarget.value = current.body;
-                  }
-                }}
-                onPaste={imageInsertion.onPaste}
-                onDragOver={imageInsertion.onDragOver}
-                onDrop={imageInsertion.onDrop}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    (event.metaKey || event.ctrlKey) &&
-                    !event.shiftKey &&
-                    !event.altKey
-                  ) {
-                    event.preventDefault();
-                    const form = event.currentTarget.form;
-                    assert(
-                      form !== null,
-                      "Comment input requires its submission form.",
-                    );
-                    form.requestSubmit();
-                  }
-                }}
-              />
-            </label>
-            <div class="comment-floater-actions">
-              <button
-                type="button"
-                class="comment-floater-secondary"
-                disabled={props.draftError() !== null || submitting()}
-                onClick={() => {
-                  const current = draft();
-                  if (current !== null) {
-                    props.onDiscard(current.draft_id);
-                  }
-                }}
-              >
-                Discard
-              </button>
-              <button
-                type="submit"
-                class="comment-floater-primary"
-                disabled={
-                  props.draftError() !== null ||
-                  !props.reviewAvailable() ||
-                  submitting() ||
-                  (draft()?.body.trim().length ?? 0) === 0
-                }
-              >
-                {submitting() ? "Submitting…" : "Comment"}
-              </button>
-            </div>
-          </form>
+            onSubmit={() =>
+              props.onSubmit(
+                expect(draft(), "Comment input requires its persisted draft.")
+                  .draft_id,
+              )
+            }
+            onDiscard={() =>
+              props.onDiscard(
+                expect(draft(), "Comment input requires its persisted draft.")
+                  .draft_id,
+              )
+            }
+            uploadFiles={props.uploadImages}
+          />
         </div>
       </Portal>
     </Show>
@@ -489,10 +351,6 @@ export function ThreadCard(props: {
   onDeleteComment(comment: ReviewComment): void;
   uploadImages(files: readonly File[]): Promise<string | null>;
 }): JSX.Element {
-  const imageInsertion = createImageInsertion(
-    props.uploadImages,
-    () => props.replyDraft?.draft_id ?? null,
-  );
   const origin = props.thread.origin_target;
   // A review-scoped origin has no File; its heading shows a fixed label.
   const excerptPath =
@@ -752,82 +610,23 @@ export function ThreadCard(props: {
         <Show
           when={props.thread.state !== "deleted" || props.replyDraft !== null}
         >
-          <form
+          <TextComposer
             class="review-reply-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (
-                (props.replyDraft?.body.trim().length ?? 0) === 0 ||
-                props.replySubmitting
-              ) {
-                return;
-              }
-              void props.onReplySubmit().then((submitted) => {
-                if (submitted) {
-                  imageInsertion.forget();
-                }
-              });
-            }}
-          >
-            <textarea
-              class="review-reply-input"
-              rows="2"
-              aria-label="Reply"
-              placeholder="Write a reply…"
-              value={props.replyDraft?.body ?? ""}
-              disabled={
-                props.thread.state === "deleted" || props.replySubmitting
-              }
-              onInput={(event) => {
-                const body = event.currentTarget.value;
-                if (!props.onReplyChange(body)) {
-                  event.currentTarget.value = props.replyDraft?.body ?? "";
-                }
-              }}
-              onPaste={imageInsertion.onPaste}
-              onDragOver={imageInsertion.onDragOver}
-              onDrop={imageInsertion.onDrop}
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  (event.metaKey || event.ctrlKey) &&
-                  !event.shiftKey &&
-                  !event.altKey
-                ) {
-                  event.preventDefault();
-                  event.currentTarget.form?.requestSubmit();
-                }
-              }}
-            />
-            <div class="review-reply-actions">
-              <Show when={props.replyDraft !== null}>
-                <button
-                  type="button"
-                  class="comment-floater-secondary"
-                  disabled={props.replySubmitting}
-                  onClick={() => {
-                    if (props.onReplyDiscard()) {
-                      imageInsertion.forget();
-                    }
-                  }}
-                >
-                  Discard
-                </button>
-              </Show>
-              <Show when={props.thread.state !== "deleted"}>
-                <button
-                  type="submit"
-                  class="comment-floater-primary"
-                  disabled={
-                    props.replySubmitting ||
-                    (props.replyDraft?.body.trim().length ?? 0) === 0
-                  }
-                >
-                  {props.replySubmitting ? "Submitting…" : "Reply"}
-                </button>
-              </Show>
-            </div>
-          </form>
+            label="Reply"
+            placeholder="Write a reply…"
+            submitLabel="Reply"
+            discardLabel="Discard"
+            value={props.replyDraft?.body ?? ""}
+            draftId={props.replyDraft?.draft_id ?? null}
+            disabled={props.thread.state === "deleted"}
+            submittable={true}
+            submitting={props.replySubmitting}
+            discardable={props.replyDraft !== null}
+            onChange={props.onReplyChange}
+            onSubmit={props.onReplySubmit}
+            onDiscard={props.onReplyDiscard}
+            uploadFiles={props.uploadImages}
+          />
         </Show>
         <Show when={props.thread.state !== "deleted"}>
           <div class="review-actions">
@@ -1120,10 +919,6 @@ function ReviewCommentView(props: {
   onDelete(): void;
   uploadImages(files: readonly File[]): Promise<string | null>;
 }): JSX.Element {
-  const imageInsertion = createImageInsertion(
-    props.uploadImages,
-    () => props.editDraft?.draft_id ?? null,
-  );
   return (
     <li
       data-review-comment-id={props.comment.comment_id}
@@ -1168,10 +963,12 @@ function ReviewCommentView(props: {
         {props.comment.body === null ? (
           <p>Comment deleted</p>
         ) : (
-          <CommentBody
-            body={props.comment.body}
-            snapshotId={props.snapshotId}
-          />
+          <Show when={props.editDraft === null}>
+            <CommentBody
+              body={props.comment.body}
+              snapshotId={props.snapshotId}
+            />
+          </Show>
         )}
         <Show when={props.editDraft}>
           {(draft) => {
@@ -1180,70 +977,23 @@ function ReviewCommentView(props: {
               "Comment editor requires an edit draft.",
             );
             return (
-              <form
+              <TextComposer
                 class="review-comment-edit-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (
-                    props.editable &&
-                    draft().body.trim().length > 0 &&
-                    !props.editSubmitting
-                  ) {
-                    void props.onEditSubmit(draft());
-                  }
-                }}
-              >
-                <textarea
-                  rows="3"
-                  aria-label="Edit Comment"
-                  value={draft().body}
-                  disabled={props.editSubmitting || !props.editable}
-                  onInput={(event) => {
-                    const replacement = {
-                      ...draft(),
-                      body: event.currentTarget.value,
-                    };
-                    if (!props.onEditChange(replacement)) {
-                      event.currentTarget.value = draft().body;
-                    }
-                  }}
-                  onPaste={imageInsertion.onPaste}
-                  onDragOver={imageInsertion.onDragOver}
-                  onDrop={imageInsertion.onDrop}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      (event.metaKey || event.ctrlKey) &&
-                      !event.shiftKey &&
-                      !event.altKey
-                    ) {
-                      event.preventDefault();
-                      event.currentTarget.form?.requestSubmit();
-                    }
-                  }}
-                />
-                <div class="review-reply-actions">
-                  <button
-                    type="button"
-                    class="comment-floater-secondary"
-                    disabled={props.editSubmitting}
-                    onClick={() => props.onEditDiscard(draft())}
-                  >
-                    Discard
-                  </button>
-                  <button
-                    type="submit"
-                    class="comment-floater-primary"
-                    disabled={
-                      !props.editable ||
-                      props.editSubmitting ||
-                      draft().body.trim().length === 0
-                    }
-                  >
-                    {props.editSubmitting ? "Submitting…" : "Save"}
-                  </button>
-                </div>
-              </form>
+                label="Edit Comment"
+                placeholder="Write a comment…"
+                submitLabel="Save"
+                discardLabel="Cancel"
+                value={draft().body}
+                draftId={draft().draft_id}
+                disabled={!props.editable}
+                submittable={true}
+                submitting={props.editSubmitting}
+                discardable={true}
+                onChange={(body) => props.onEditChange({ ...draft(), body })}
+                onSubmit={() => props.onEditSubmit(draft())}
+                onDiscard={() => props.onEditDiscard(draft())}
+                uploadFiles={props.uploadImages}
+              />
             );
           }}
         </Show>

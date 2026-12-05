@@ -332,6 +332,117 @@ h1 {
   gap: 10px;
 }
 
+.ui-composer {
+  display: grid;
+  gap: 7px;
+}
+
+/* The textarea and its hidden text copy (`::after`) share one grid cell and
+   must lay text out identically, so the cell grows with the text. */
+.ui-composer-field {
+  display: grid;
+}
+
+.ui-composer-field::after {
+  content: attr(data-text);
+  overflow: hidden;
+  visibility: hidden;
+  white-space: pre-wrap;
+}
+
+.ui-composer-field > textarea,
+.ui-composer-field::after {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(3lh + 18px);
+  max-height: 320px;
+  overflow-wrap: anywhere;
+  border: 1px solid #c6c0b6;
+  border-radius: 7px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ui-composer-field > textarea {
+  overflow-y: auto;
+  resize: none;
+  background: #fff;
+  color: #24231f;
+}
+
+.ui-composer-field > textarea::placeholder {
+  color: #8c867c;
+}
+
+.ui-composer-field > textarea:hover,
+.ui-composer-field > textarea:focus {
+  border-color: #24231f;
+}
+
+.ui-composer-field > textarea:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.ui-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.ui-composer-secondary,
+.ui-composer-primary {
+  min-height: 30px;
+  border: 1px solid #8c867c;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ui-composer-secondary {
+  background: #fffdf8;
+  color: #4f4b44;
+}
+
+.ui-composer-primary {
+  border-color: #24231f;
+  background: #24231f;
+  color: #fffdf8;
+}
+
+.ui-composer-secondary:hover,
+.ui-composer-secondary:focus-visible {
+  border-color: #24231f;
+  background: #f4f1ea;
+}
+
+.ui-composer-primary:hover,
+.ui-composer-primary:focus-visible {
+  background: #000;
+}
+
+.ui-composer-primary:disabled {
+  border-color: #c9c2b7;
+  background: #ded8cc;
+  color: #777168;
+  cursor: not-allowed;
+}
+
+.ui-composer-secondary:focus-visible,
+.ui-composer-primary:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.ui-composer-secondary:active:not(:disabled),
+.ui-composer-primary:active:not(:disabled) {
+  filter: brightness(0.9);
+  transform: translateY(1px);
+}
+
 .ui-checkbox {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -2360,63 +2471,27 @@ h1 {
   height: 14px;
 }
 
-.review-reply-input,
-.review-comment-edit-form textarea {
-  display: block;
-  width: 100%;
-  min-height: 54px;
-  margin: 4px 8px 0;
-  border: 1px solid #bfb7aa;
-  background: #fff;
-  padding: 7px 8px;
-  resize: vertical;
-}
-
-.review-thread-expanded .review-reply-input,
-.review-comment-edit-form textarea {
-  height: 38px;
-  min-height: 38px;
-  margin: 0;
-  border-color: #c6c0b6;
-  border-radius: 7px;
-  padding: 8px 10px;
-  resize: vertical;
-}
-
+/* Spacing of each TextComposer's place; the composer styles itself. */
 .review-reply-form {
-  display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: stretch;
-  gap: 7px;
+  align-items: end;
   padding: 0 12px 8px;
 }
 
+.review-reply-form .ui-composer-field > textarea,
+.review-reply-form .ui-composer-field::after {
+  min-height: calc(1lh + 18px);
+}
+
+.review-reply-form .ui-composer-actions button {
+  /* Matches the one-line textarea beside it: same line height, so the same
+     `lh`. */
+  line-height: 1.4;
+  min-height: calc(1lh + 18px);
+}
+
 .review-comment-edit-form {
-  display: grid;
-  gap: 7px;
   margin-top: 8px;
-}
-
-.review-comment-edit-form .review-reply-actions {
-  justify-content: flex-end;
-}
-
-.review-reply-actions {
-  display: flex;
-  gap: 5px;
-}
-
-.review-reply-input:hover,
-.review-reply-input:focus,
-.review-comment-edit-form textarea:hover,
-.review-comment-edit-form textarea:focus {
-  border-color: #24231f;
-}
-
-.review-reply-input:focus,
-.review-comment-edit-form textarea:focus {
-  outline: 2px solid #2563eb;
-  outline-offset: 1px;
 }
 
 .review-actions {
@@ -2484,8 +2559,6 @@ h1 {
 
 .review-actions button:active:not(:disabled),
 .comment-floater-close:active:not(:disabled),
-.comment-floater-secondary:active:not(:disabled),
-.comment-floater-primary:active:not(:disabled),
 .review-history-toggle:active:not(:disabled),
 .review-history-panel > header button:active:not(:disabled),
 .line-comment-trigger:active:not(:disabled) {
@@ -4076,10 +4149,7 @@ h1 {
   color: #24231f;
 }
 
-.comment-floater-close:focus-visible,
-.comment-floater-secondary:focus-visible,
-.comment-floater-primary:focus-visible,
-.comment-floater-field textarea:focus-visible {
+.comment-floater-close:focus-visible {
   outline: 2px solid #2563eb;
   outline-offset: 1px;
 }
@@ -4125,87 +4195,6 @@ h1 {
   gap: 10px;
   border-top: 1px solid #e6ded1;
   padding: 12px;
-}
-
-.comment-floater-field {
-  display: grid;
-  gap: 6px;
-}
-
-.comment-floater-field > span {
-  color: #4f4b44;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.comment-floater-field textarea {
-  width: 100%;
-  min-height: 112px;
-  resize: vertical;
-  border: 1px solid #bfb7aa;
-  background: #fff;
-  color: #24231f;
-  padding: 9px 10px;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.comment-floater-field textarea::placeholder {
-  color: #8c867c;
-}
-
-.comment-floater-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.comment-floater-actions > span {
-  min-width: 0;
-  margin-right: auto;
-  color: #777168;
-  font-size: 10px;
-  line-height: 1.25;
-}
-
-.comment-floater-secondary,
-.comment-floater-primary {
-  min-height: 30px;
-  border: 1px solid #8c867c;
-  padding: 5px 10px;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.comment-floater-secondary {
-  background: #fffdf8;
-  color: #4f4b44;
-}
-
-.comment-floater-primary {
-  border-color: #24231f;
-  background: #24231f;
-  color: #fffdf8;
-}
-
-.comment-floater-secondary:hover,
-.comment-floater-secondary:focus-visible {
-  border-color: #24231f;
-  background: #f4f1ea;
-}
-
-.comment-floater-primary:hover,
-.comment-floater-primary:focus-visible {
-  background: #000;
-}
-
-.comment-floater-primary:disabled {
-  border-color: #c9c2b7;
-  background: #ded8cc;
-  color: #777168;
-  cursor: not-allowed;
 }
 
 .inline-line-code {
