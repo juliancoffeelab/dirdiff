@@ -119,7 +119,8 @@ live in skills under `.agents/skills/`.
   `frontend/src/api/`. `utils.ts` holds small, genuinely shared
   domain-independent operations.
 - A new module needs a coherent implementation expected to exceed 500 lines; a
-  component boundary is not a file boundary.
+  component boundary is not a file boundary. Widget files in `comp/` are
+  exempt.
 
 ### Python packages
 
