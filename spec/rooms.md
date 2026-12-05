@@ -35,8 +35,9 @@ for equality only.
 
 - Head: `{"commit": baseline}`, the HEAD commit id, or the empty-tree hash for
   an unborn HEAD. The baseline stays frozen after HEAD moves; a new Head capture
-  from the browser selects a new Room. An agent descriptor carries its baseline
-  and keeps comparing against it.
+  from the browser selects a new Room. An agent descriptor carries its baseline;
+  once HEAD has moved past it, agent captures and new Threads in that Room are
+  refused, while reading and answering its existing Threads stay possible.
 - Compare Refs: `{"left": identity, "right": identity}`. Commit-backed refs are
   frozen to commit ids; `index` and `worktree` stay live. Snapshot labels use
   these canonical values.

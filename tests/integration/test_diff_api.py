@@ -444,9 +444,10 @@ def test_review_scoped_thread_is_addressable_from_an_earlier_snapshot(
         "/api/agent/capture",
         json={
             "tab": {
-                "kind": "head",
+                "kind": "refs",
                 "repo_path": str(tmp_path),
-                "baseline": first_commit,
+                "left": first_commit,
+                "right": "worktree",
             }
         },
     ).json()

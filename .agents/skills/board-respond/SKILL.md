@@ -17,7 +17,8 @@ dirdiff agent init --session S.json --onboard-url URL --role author \
 ```
 
 `S.json` is yours alone, one per review, kept outside the repository and passed
-to every command. Without a URL from the human, ask which Tab and server and
+to every command. Joining another review after the first, pass `--identity-from`
+an earlier session file in place of `--name`, `--model` and `--harness`. Without a URL from the human, ask which Tab and server and
 build `SERVER/api/agent/onboard?` plus one of (`project_id` from
 `dirdiff mark --list`):
 

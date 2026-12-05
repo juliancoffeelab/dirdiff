@@ -503,6 +503,29 @@ class ExternalAgentRoutes:
     ) -> PlainTextResponse:
         return PlainTextResponse(detail, status_code=status)
 
+    def require_current_head(self, mark_id: int, baseline: str) -> None:
+        # A Head Room is keyed by the commit HEAD was at when it was captured,
+        # and the browser's Head Tab follows HEAD. Once HEAD moves, new
+        # Snapshots and Threads in the old Room would be invisible from that
+        # Tab, so agents get them refused; reading and answering the old
+        # Room's Threads stays possible.
+        mark = self.db.get(mark_id)
+        if mark is None:
+            raise DirdiffError("This review's repository was removed.")
+        current = GitRepository.discover(repo_root=Path(mark.path)).commit_id(
+            "HEAD", allow_unborn=True
+        )
+        if current != baseline:
+            raise DirdiffError(
+                f"HEAD moved from {baseline[:12]} to {current[:12]} after this "
+                "Head review began, so the Head Tab no longer shows it. Its "
+                "Threads stay readable and can still be answered; new "
+                "captures and Threads go to the current Head review. Join it "
+                "with `dirdiff agent init --session NEW.json --identity-from "
+                "THIS.json --onboard-url "
+                f"SERVER/api/agent/onboard?tab=head&project_id={mark_id}`."
+            )
+
     def agent_preview(
         self, body: str | None, deleted: bool
     ) -> AgentCommentPreview:
@@ -929,7 +952,14 @@ class ExternalAgentRoutes:
                 request.harness,
             )
         except ValueError as exc:
-            return self.agent_failure(HTTPStatus.BAD_REQUEST, str(exc))
+            # A Profile is keyed by its agent UUID, so an agent joining a
+            # second review with a fresh UUID collides with its own name.
+            return self.agent_failure(
+                HTTPStatus.BAD_REQUEST,
+                f"{exc} If this name is yours from another review, run "
+                "`dirdiff agent init` with --identity-from and that review's "
+                "session file instead of --name, --model and --harness.",
+            )
         return AgentProfileResponse(
             profile_id=record.id,
             name=record.username,
@@ -1008,6 +1038,14 @@ class ExternalAgentRoutes:
                 self.presets_root,
                 store_path=self.store_path,
             )
+            if isinstance(
+                prepared_capture.correspondence, HeadCaptureSelection
+            ):
+                assert prepared_capture.mark_id is not None
+                self.require_current_head(
+                    prepared_capture.mark_id,
+                    prepared_capture.correspondence.baseline,
+                )
             room, snapshot_id = self.room_lord.corresponding_room(
                 mark_id=prepared_capture.mark_id,
                 selection=prepared_capture.correspondence,
@@ -1236,6 +1274,16 @@ class ExternalAgentRoutes:
                     0
                 ]
             )
+            if any(
+                isinstance(action, AgentCreateAction)
+                for action in request.actions
+            ):
+                context = room.capture_context()
+                if isinstance(context["selection"], HeadCaptureSelection):
+                    assert context["mark_id"] is not None
+                    self.require_current_head(
+                        context["mark_id"], context["selection"].baseline
+                    )
             # Repository path to File pair, read once per Snapshot that a
             # code-targeted creation names.
             pairs: dict[str, dict[tuple[str, str], FilePair]] = {}
