@@ -303,30 +303,33 @@ export function InlineThreadPanel(props: {
   uploadImages(files: readonly File[]): Promise<string | null>;
   onState(thread: ReviewThread, action: "resolve" | "reopen" | "delete"): void;
 }): JSX.Element {
-  const visibleThreads = createMemo(() => {
-    const active = props.active();
-    if (active === null) {
-      return [];
-    }
-    return active.threadIds.map((threadId) => {
-      const matches = props
-        .threads()
-        .filter((thread) => thread.thread_id === threadId);
-      assert(
-        matches.length === 1,
-        "Inline Thread panel requires one exact Thread.",
-      );
-      return expect(matches[0], "Inline Thread disappeared.");
-    });
-  });
-
   return (
     <Show when={props.active()} keyed>
       {(active) => {
+        // An accepted reply gives a Thread a new object, so the panel renders
+        // Thread ids and a Thread keeps its element while its content changes.
+        const threadById = createMemo(() => {
+          const threads = props.threads();
+          return new Map(
+            active.threadIds.map((threadId) => {
+              const matches = threads.filter(
+                (thread) => thread.thread_id === threadId,
+              );
+              assert(
+                matches.length === 1,
+                "Inline Thread panel requires one exact Thread.",
+              );
+              return [
+                threadId,
+                expect(matches[0], "Inline Thread disappeared."),
+              ];
+            }),
+          );
+        });
         const [expandedThreadIds, setExpandedThreadIds] = createSignal<
           ReadonlySet<ReviewId>
         >(new Set());
-        const multiple = () => visibleThreads().length > 1;
+        const multiple = active.threadIds.length > 1;
         const mount = expect(
           active.anchor.codeCell.parentElement,
           "A code cell requires its row part.",
@@ -350,22 +353,36 @@ export function InlineThreadPanel(props: {
                   ×
                 </button>
               </header>
-              <For each={visibleThreads()}>
-                {(thread) => {
-                  const replyDraft = () => props.replyDraft(thread.thread_id);
+              <For each={active.threadIds}>
+                {(threadId) => {
+                  const thread = () =>
+                    expect(
+                      threadById().get(threadId),
+                      "Inline Thread panel requires its Thread.",
+                    );
+                  const replyDraft = () => props.replyDraft(threadId);
+                  // A Thread is expanded by default only while it holds a
+                  // draft; sending clears the draft, and the Thread stays
+                  // expanded.
+                  const keepExpandedAfterSend = (): void => {
+                    if (!multiple || expandedThreadIds().has(threadId)) {
+                      return;
+                    }
+                    setExpandedThreadIds(
+                      new Set(expandedThreadIds()).add(threadId),
+                    );
+                  };
                   return (
                     <ThreadCard
-                      thread={thread}
+                      thread={thread()}
                       expanded={
-                        !multiple() ||
-                        expandedThreadIds().has(thread.thread_id) ||
+                        !multiple ||
+                        expandedThreadIds().has(threadId) ||
                         replyDraft() !== null ||
-                        thread.comments.some(
+                        thread().comments.some(
                           (comment) =>
-                            props.editDraft(
-                              thread.thread_id,
-                              comment.comment_id,
-                            ) !== null,
+                            props.editDraft(threadId, comment.comment_id) !==
+                            null,
                         )
                       }
                       navigation={{ kind: "inline" }}
@@ -385,35 +402,43 @@ export function InlineThreadPanel(props: {
                             ).draft_id,
                           )
                       }
-                      toggleable={multiple()}
+                      toggleable={multiple}
                       onToggle={() => {
-                        if (!multiple()) {
+                        if (!multiple) {
                           return;
                         }
                         const next = new Set(expandedThreadIds());
-                        if (next.has(thread.thread_id)) {
-                          next.delete(thread.thread_id);
+                        if (next.has(threadId)) {
+                          next.delete(threadId);
                         } else {
-                          next.add(thread.thread_id);
+                          next.add(threadId);
                         }
                         setExpandedThreadIds(next);
                       }}
-                      onState={(action) => props.onState(thread, action)}
+                      onState={(action) => props.onState(thread(), action)}
                       onReplyChange={(body) =>
-                        props.onReplyChange(thread, body)
+                        props.onReplyChange(thread(), body)
                       }
-                      onReplySubmit={() => props.onReplySubmit(thread)}
-                      onReplyDiscard={() => props.onReplyDiscard(thread)}
+                      onReplySubmit={() => {
+                        if (replyDraft() !== null) {
+                          keepExpandedAfterSend();
+                        }
+                        return props.onReplySubmit(thread());
+                      }}
+                      onReplyDiscard={() => props.onReplyDiscard(thread())}
                       editDraft={(comment) =>
-                        props.editDraft(thread.thread_id, comment.comment_id)
+                        props.editDraft(threadId, comment.comment_id)
                       }
-                      onEdit={(comment) => props.onEdit(thread, comment)}
+                      onEdit={(comment) => props.onEdit(thread(), comment)}
                       onEditChange={props.onEditChange}
-                      onEditSubmit={props.onEditSubmit}
+                      onEditSubmit={(draft) => {
+                        keepExpandedAfterSend();
+                        return props.onEditSubmit(draft);
+                      }}
                       onEditDiscard={props.onEditDiscard}
                       uploadImages={props.uploadImages}
                       onDeleteComment={(comment) =>
-                        props.onDeleteComment(thread, comment)
+                        props.onDeleteComment(thread(), comment)
                       }
                     />
                   );
@@ -550,11 +575,11 @@ export function ThreadCard(props: {
     if (!props.expanded) {
       return 120;
     }
-    // The History panel is ~320px wide, so bodies wrap at roughly 40
-    // characters per 18px line. Length/2.5 approximates the wrapped text
+    // The History column is 880px wide, so 12px bodies wrap at roughly 120
+    // characters per 17px line. Length/7 approximates the wrapped text
     // height; constants price the comment chrome and the code excerpt.
     const commentPixels = props.thread.comments.reduce(
-      (total, comment) => total + 90 + (comment.body ?? "").length / 2.5,
+      (total, comment) => total + 90 + (comment.body ?? "").length / 7,
       0,
     );
     return Math.round(140 + (textOrigin !== null ? 240 : 0) + commentPixels);
@@ -610,7 +635,6 @@ export function ThreadCard(props: {
               ? props.navigation
               : undefined
           }
-          keyed
         >
           {(navigation) => (
             <Show
@@ -620,20 +644,21 @@ export function ThreadCard(props: {
                   type="button"
                   class="review-view review-thread-goto"
                   classList={{
-                    "review-thread-goto-advisory": navigation.advisory !== null,
+                    "review-thread-goto-advisory":
+                      navigation().advisory !== null,
                   }}
                   title={
-                    navigation.viewable
-                      ? (navigation.advisory ?? "Go to reviewed code")
+                    navigation().viewable
+                      ? (navigation().advisory ?? "Go to reviewed code")
                       : "The reviewed File is not loaded."
                   }
                   aria-label={
-                    navigation.viewable
-                      ? (navigation.advisory ?? "Go to reviewed code")
+                    navigation().viewable
+                      ? (navigation().advisory ?? "Go to reviewed code")
                       : "Go to code unavailable: the reviewed File is not loaded."
                   }
-                  disabled={!navigation.viewable}
-                  onClick={navigation.onView}
+                  disabled={!navigation().viewable}
+                  onClick={() => navigation().onView()}
                 >
                   <LocateFixed aria-hidden="true" />
                 </button>

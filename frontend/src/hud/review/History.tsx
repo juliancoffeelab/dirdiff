@@ -130,39 +130,63 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
           draft.draft_id !== props.reviewInputDraftId(),
       ),
   );
-  const groupedThreads = createMemo(() => ({
-    open: orderedThreads().filter((thread) => thread.state === "open"),
-    resolved: orderedThreads().filter((thread) => thread.state === "resolved"),
-    deleted: orderedThreads().filter((thread) => thread.state === "deleted"),
-  }));
+  // An accepted reply or a refetch gives a Thread a new object, so History
+  // renders Thread ids: a Thread keeps its element, its warmed height and the
+  // scroll anchor while its content changes.
+  const threadById = createMemo(
+    () => new Map(reviewThreads().map((thread) => [thread.thread_id, thread])),
+  );
+  const groupedThreadIds = createMemo(() => {
+    const idsIn = (state: ReviewThread["state"]): ReviewId[] =>
+      orderedThreads()
+        .filter((thread) => thread.state === state)
+        .map((thread) => thread.thread_id);
+    return {
+      open: idsIn("open"),
+      resolved: idsIn("resolved"),
+      deleted: idsIn("deleted"),
+    };
+  });
 
-  function HistoryThread(historyProps: { thread: ReviewThread }): JSX.Element {
-    const thread = () => historyProps.thread;
-    const point = threadPlacementCodePoint(historyProps.thread);
-    const locationSource = historyProps.thread.location_source;
+  function HistoryThread(historyProps: { threadId: ReviewId }): JSX.Element {
+    const thread = () =>
+      expect(
+        threadById().get(historyProps.threadId),
+        "A rendered History Thread is in the review.",
+      );
+    const point = () => threadPlacementCodePoint(thread());
+    const locationSource = () => thread().location_source;
     // A review-scoped Thread has no File, so it has no File-start landing.
-    const originFile =
-      historyProps.thread.origin_target.kind === "review"
+    const originFile = () => {
+      const origin = thread().origin_target;
+      return origin.kind === "review" ? null : origin.file;
+    };
+    const originUnavailableNote = () => {
+      const source = locationSource();
+      return source.kind !== "origin-snapshot"
         ? null
-        : historyProps.thread.origin_target.file;
-    const originUnavailableNote =
-      locationSource.kind !== "origin-snapshot"
-        ? null
-        : locationSource.file_state === "missing"
+        : source.file_state === "missing"
           ? "The reviewed File is not present in the displayed Snapshot."
-          : locationSource.file_state === "unreadable"
+          : source.file_state === "unreadable"
             ? "The reviewed File could not be read in the displayed Snapshot."
             : null;
-    const useFileStart =
-      locationSource.kind === "origin-snapshot" &&
-      originFile !== null &&
-      (locationSource.file_state === "changed" || point === null);
-    const navigationAdvisory =
-      locationSource.kind === "origin-snapshot" &&
-      locationSource.file_state === "changed" &&
-      historyProps.thread.origin_target.kind === "text"
+    };
+    const useFileStart = () => {
+      const source = locationSource();
+      return (
+        source.kind === "origin-snapshot" &&
+        originFile() !== null &&
+        (source.file_state === "changed" || point() === null)
+      );
+    };
+    const navigationAdvisory = () => {
+      const source = locationSource();
+      return source.kind === "origin-snapshot" &&
+        source.file_state === "changed" &&
+        thread().origin_target.kind === "text"
         ? "This Thread has no placement in the displayed Snapshot. Go to the File start; reload the diff to locate it accurately."
         : null;
+    };
     const replyDraft = () => discussion.replyDraftForThread(thread().thread_id);
     const hasEditDraft = () =>
       thread().comments.some(
@@ -175,6 +199,19 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
     const expanded = () =>
       expandedThreads().get(thread().thread_id) ??
       (thread().state === "open" || replyDraft() !== null || hasEditDraft());
+    // A Thread that is not open is expanded by default only while it holds a
+    // draft; sending clears the draft, and the Thread stays expanded.
+    function keepExpandedAfterSend(): void {
+      if (
+        thread().state === "open" ||
+        expandedThreads().has(thread().thread_id)
+      ) {
+        return;
+      }
+      const next = new Map(expandedThreads());
+      next.set(thread().thread_id, true);
+      setExpandedThreads(next);
+    }
     return (
       <ThreadCard
         thread={thread()}
@@ -182,18 +219,21 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
         navigation={{
           kind: "history",
           viewable:
-            originUnavailableNote === null &&
-            (locationSource.kind === "origin-snapshot"
-              ? useFileStart
-                ? props.canViewFile(originFile)
-                : point !== null && props.canViewThread(point)
-              : point !== null && props.canViewThread(point)),
-          advisory: navigationAdvisory,
-          unavailableNote: originUnavailableNote,
+            originUnavailableNote() === null &&
+            (locationSource().kind === "origin-snapshot" && useFileStart()
+              ? props.canViewFile(
+                  expect(originFile(), "A File-start landing has a File."),
+                )
+              : point() !== null &&
+                props.canViewThread(
+                  expect(point(), "A viewable Thread has a code point."),
+                )),
+          advisory: navigationAdvisory(),
+          unavailableNote: originUnavailableNote(),
           onView: () => {
             if (
-              originUnavailableNote !== null ||
-              (point === null && !useFileStart)
+              originUnavailableNote() !== null ||
+              (point() === null && !useFileStart())
             ) {
               return;
             }
@@ -201,14 +241,14 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
             next.set(thread().thread_id, true);
             setExpandedThreads(next);
             props.onHistoryOpenChange(false);
-            if (locationSource.kind === "origin-snapshot") {
+            if (locationSource().kind === "origin-snapshot") {
               props.viewOriginThreadInCode(
                 expect(
-                  originFile,
+                  originFile(),
                   "Origin navigation requires an origin File.",
                 ),
-                point,
-                useFileStart,
+                point(),
+                useFileStart(),
               );
             } else {
               props.viewThreadInCode(thread());
@@ -244,7 +284,11 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
         onReplyChange={(body) => discussion.updateReplyDraft(thread(), body)}
         onReplySubmit={async () => {
           const draft = discussion.replyDraftForThread(thread().thread_id);
-          return draft !== null && discussion.submitDraft(draft.draft_id);
+          if (draft === null) {
+            return false;
+          }
+          keepExpandedAfterSend();
+          return discussion.submitDraft(draft.draft_id);
         }}
         onReplyDiscard={() => {
           const draft = discussion.replyDraftForThread(thread().thread_id);
@@ -255,7 +299,10 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
         }
         onEdit={(comment) => discussion.openEditDraft(thread(), comment)}
         onEditChange={discussion.replaceDraft}
-        onEditSubmit={(draft) => discussion.submitDraft(draft.draft_id)}
+        onEditSubmit={(draft) => {
+          keepExpandedAfterSend();
+          return discussion.submitDraft(draft.draft_id);
+        }}
         onEditDiscard={(draft) => discussion.removeDraft(draft.draft_id)}
         uploadImages={discussion.uploadImages}
         onDeleteComment={(comment) =>
@@ -740,28 +787,28 @@ export function ReviewHistory(props: ReviewHistoryProps): JSX.Element {
                     </For>
                   </section>
                 </Show>
-                <For each={groupedThreads().open}>
-                  {(thread) => <HistoryThread thread={thread} />}
+                <For each={groupedThreadIds().open}>
+                  {(threadId) => <HistoryThread threadId={threadId} />}
                 </For>
-                <Show when={groupedThreads().resolved.length > 0}>
+                <Show when={groupedThreadIds().resolved.length > 0}>
                   <section class="review-thread-group review-thread-group-resolved">
                     <header class="review-thread-group-heading">
                       <strong>Resolved</strong>
-                      <span>{groupedThreads().resolved.length}</span>
+                      <span>{groupedThreadIds().resolved.length}</span>
                     </header>
-                    <For each={groupedThreads().resolved}>
-                      {(thread) => <HistoryThread thread={thread} />}
+                    <For each={groupedThreadIds().resolved}>
+                      {(threadId) => <HistoryThread threadId={threadId} />}
                     </For>
                   </section>
                 </Show>
-                <Show when={groupedThreads().deleted.length > 0}>
+                <Show when={groupedThreadIds().deleted.length > 0}>
                   <details class="review-thread-group review-thread-group-deleted">
                     <summary class="review-thread-group-heading">
                       <strong>Deleted</strong>
-                      <span>{groupedThreads().deleted.length}</span>
+                      <span>{groupedThreadIds().deleted.length}</span>
                     </summary>
-                    <For each={groupedThreads().deleted}>
-                      {(thread) => <HistoryThread thread={thread} />}
+                    <For each={groupedThreadIds().deleted}>
+                      {(threadId) => <HistoryThread threadId={threadId} />}
                     </For>
                   </details>
                 </Show>
