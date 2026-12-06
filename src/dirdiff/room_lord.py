@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -8,7 +7,6 @@ import re
 import shutil
 import tempfile
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import BytesIO
@@ -48,6 +46,7 @@ from dirdiff.db import (
     SnapshotRegularFileSideRecord,
     SnapshotSymlinkFileSideRecord,
     StoredTreeRecord,
+    store_write_lock,
 )
 from dirdiff.engines import DirdiffError
 from dirdiff.formats import read_captured_link, write_captured_link
@@ -1061,18 +1060,6 @@ class _SnapshotStore:
             self._store_tree(source, tree_key)
             return StoredTreeRecord(tree_side, tree_key)
 
-        @contextmanager
-        def publication_lock() -> Iterator[None]:
-            # TODO: Unify this lock protocol with `room_write_lock` in
-            # `dirdiff.review.base` so Snapshot publication and all review
-            # writes use one shared context manager.
-            with self._thread_lock, self._lock_path.open("a+b") as lock_file:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-
         def captured_state_hash() -> bytes:
             digest = hashlib.sha256(_SNAPSHOT_HASH_DOMAIN)
             for tree_identity in tree_identities:
@@ -1157,7 +1144,7 @@ class _SnapshotStore:
                 self._database.snapshot_tree(self._identity, snapshot_id)
             ):
                 tree = stored_tree()
-                with publication_lock():
+                with store_write_lock(self._thread_lock, self._lock_path):
                     # A concurrent capture may have recorded it meanwhile.
                     if not Some.present(
                         self._database.snapshot_tree(
@@ -1390,7 +1377,7 @@ class _SnapshotStore:
                 Some(stored_tree()) if store_tree else Nothing()
             )
 
-            with publication_lock():
+            with store_write_lock(self._thread_lock, self._lock_path):
                 visible_id = self._database.snapshot_id_for_content(
                     self._identity,
                     snapshot_hash,

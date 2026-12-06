@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-import fcntl
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
-from threading import Lock
+from pathlib import PurePosixPath
 from typing import Literal, NotRequired, Optional, TypedDict
 from uuid import UUID
 
@@ -48,7 +44,6 @@ __all__ = [
     "ThreadSummaryView",
     "ThreadUpdateView",
     "action_timestamp",
-    "room_write_lock",
     "validate_author",
     "validate_comment_body",
 ]
@@ -443,16 +438,3 @@ def validate_author(
             "profile_not_found", f"Unknown Profile: {author.profile_id}"
         )
     return profile
-
-
-@contextmanager
-def room_write_lock(thread_lock: Lock, lock_path: Path) -> Iterator[None]:
-    # The in-process lock serializes threads; flock serializes processes.
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path.touch(exist_ok=True)
-    with thread_lock, lock_path.open("a+b") as lock_file:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
