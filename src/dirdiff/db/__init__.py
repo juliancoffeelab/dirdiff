@@ -1,6 +1,7 @@
 from dirdiff.db.base import (
     TableBase,
     open_sqlite_engine,
+    store_write_lock,
 )
 from dirdiff.db.preferences import (
     PreferencesStore,
@@ -84,4 +85,5 @@ __all__ = [
     "ThreadStateAction",
     "UserProfileStore",
     "open_sqlite_engine",
+    "store_write_lock",
 ]

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import fcntl
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Optional
 
 from alembic.config import Config
@@ -32,6 +36,7 @@ __all__ = [
     "UserProfileRecord",
     "open_sqlite_engine",
     "profile_record",
+    "store_write_lock",
 ]
 
 
@@ -143,3 +148,16 @@ def open_sqlite_engine(db_path: Path, migration_config_path: Path) -> Engine:
         migrate=(expanded_path, migration_config_path),
     )
     return engine
+
+
+@contextmanager
+def store_write_lock(thread_lock: Lock, lock_path: Path) -> Iterator[None]:
+    # The in-process lock serializes threads; flock serializes processes.
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.touch(exist_ok=True)
+    with thread_lock, lock_path.open("a+b") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)

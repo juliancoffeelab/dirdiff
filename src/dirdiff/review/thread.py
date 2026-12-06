@@ -31,6 +31,7 @@ from dirdiff.db import (
     SnapshotSymlinkFileSideRecord,
     ThreadDeletedAction,
     ThreadStateAction,
+    store_write_lock,
 )
 from dirdiff.engines import DirdiffError
 from dirdiff.review._thread.placement import (
@@ -69,7 +70,6 @@ from dirdiff.review.base import (
     ThreadSummaryView,
     ThreadUpdateView,
     action_timestamp,
-    room_write_lock,
     validate_author,
     validate_comment_body,
 )
@@ -216,7 +216,7 @@ def append_review_action(
     tuple[ReviewActionInput, ...],
     dict[int, ReviewProfileRecord],
 ]:
-    with room_write_lock(thread_lock, lock_path):
+    with store_write_lock(thread_lock, lock_path):
         # State is reloaded under the lock; the handle's cached actions may be
         # stale.
         profile_id = author.profile_id
@@ -987,7 +987,7 @@ def create_thread(
     lock_path: Path,
     thread_lock: Lock,
 ) -> Thread:
-    with room_write_lock(thread_lock, lock_path):
+    with store_write_lock(thread_lock, lock_path):
         profile = validate_author(database, command.author)
         # One focused File read replaces hydrating the whole Snapshot: the
         # creation needs exactly its target File and Snapshot visibility.
@@ -1056,7 +1056,7 @@ def apply_review_batch(
 ) -> tuple[ReviewBatchResult, ...]:
     if batch == ():
         raise ReviewError("invalid_target", "Review batch cannot be empty.")
-    with room_write_lock(thread_lock, lock_path):
+    with store_write_lock(thread_lock, lock_path):
         cache = ReviewReadCache()
         placements: list[ReviewThreadRecord] = []
         records: list[ReviewActionInput] = []
