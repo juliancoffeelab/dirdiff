@@ -377,7 +377,6 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Structure:
     for pair in pairs:
         old_item = old_items[pair.old_id]
         new_item = new_items[pair.new_id]
-        assert old_item.kind == new_item.kind, (old_item, new_item)
         old_parent = (
             None if old_item.parent is None else old_key(old_item.parent)
         )
@@ -388,6 +387,10 @@ def sem_analyze(old: Path, new: Path, *, hide_cosmetic: bool) -> Structure:
         item_key = f"new:{new_item.id}"
         items[item_key] = StructureItem(
             key=item_key,
+            # sem can report a different kind on each side of one paired item
+            # (a method rewritten as a function); the new side's is shown.
+            #
+            # TODO: figure out a better way to report that later
             kind=new_item.kind,
             name=new_item.name,
             old_name=old_item.name if renamed else None,
