@@ -5178,11 +5178,6 @@ h1 {
   margin-inline: var(--app-gutter);
 }
 
-.structure-unavailable p {
-  margin: 6px 0 0;
-  color: var(--ink-muted);
-}
-
 .structure-defs {
   position: absolute;
   width: 0;

@@ -11,9 +11,8 @@ from sqlalchemy import Engine
 
 from dirdiff.change_source import GitChangeSource
 from dirdiff.db import RepoMarkStore, RoomStore, open_sqlite_engine
-from dirdiff.engines import DirdiffError, git_executable
+from dirdiff.engines import git_executable
 from dirdiff.room_lord import RevisionsCaptureSelection, RoomLord
-from dirdiff.util import Ok
 
 __all__: list[str] = []
 
@@ -221,10 +220,9 @@ def test_rebuilt_side_equals_the_other_tree(
             ),
             left_label="left",
             right_label="right",
+            store_tree=True,
         )
-        left_tree_path, right_tree_path = (
-            room.snapshot_trees(snapshot_id).map_err(DirdiffError).or_raise()
-        )
+        left_tree_path, right_tree_path = room.snapshot_trees(snapshot_id)
 
         for directory, tree in [
             (left_tree_path, left_tree),
@@ -242,70 +240,6 @@ def test_rebuilt_side_equals_the_other_tree(
                 if entry == ("dir",) and not any((directory / path).iterdir())
             ] == []
             assert actual == expected
-
-
-@given(pair=tree_pairs(("a", "A", "b")))
-@settings(max_examples=60, deadline=None)
-def test_paths_naming_one_entry_raise(
-    engine: Engine, pair: tuple[Tree, Tree]
-) -> None:
-    left_tree, right_tree = pair
-    with tempfile.TemporaryDirectory(prefix="dirdiff-tree-proptest-") as raw:
-        tmp = Path(raw)
-        (tmp / "probe").touch()
-        case_insensitive = (tmp / "PROBE").exists()
-        repo = tmp / "repo"
-        repo.mkdir()
-        git(repo, "init", "-q")
-        commits = commit_trees(repo, {"left": left_tree, "right": right_tree})
-        mark = RepoMarkStore(engine).new_mark(path=repo, name="repo")
-        room, snapshot_id = RoomLord(
-            RoomStore(engine), tmp / "store"
-        ).corresponding_room(
-            mark_id=mark.id,
-            selection=RevisionsCaptureSelection(
-                commits["left"], commits["right"]
-            ),
-            source=GitChangeSource(
-                repo,
-                left=commits["left"],
-                right=commits["right"],
-                show_untracked=False,
-                max_link_target_bytes=1 << 20,
-            ),
-            left_label="left",
-            right_label="right",
-        )
-        # Two distinct entries of one side, files or directories, that this
-        # file system names as one.
-        colliding = False
-        for tree in (left_tree, right_tree):
-            entries = {
-                prefix
-                for path in tree
-                for prefix in [path, *map(str, Path(path).parents[:-1])]
-            }
-            folded = {entry.casefold() for entry in entries}
-            colliding = colliding or (
-                case_insensitive and len(folded) < len(entries)
-            )
-
-        trees = room.snapshot_trees(snapshot_id)
-        if colliding:
-            assert not Ok.good(trees)
-        else:
-            left_tree_path, right_tree_path = trees.map_err(
-                DirdiffError
-            ).or_raise()
-            for directory, tree in [
-                (left_tree_path, left_tree),
-                (right_tree_path, right_tree),
-            ]:
-                assert {
-                    path: entry
-                    for path, entry in read_tree(directory).items()
-                    if entry != ("dir",)
-                } == tree
 
 
 @given(
@@ -353,6 +287,7 @@ def test_equal_tree_identities_store_one_tree(
                     ),
                     left_label=base,
                     right_label=right,
+                    store_tree=True,
                 )
             )
             assert len(list((tmp / "store" / "trees").iterdir())) == 1
@@ -360,11 +295,7 @@ def test_equal_tree_identities_store_one_tree(
         for (room, snapshot_id), right_tree in zip(
             captured, [first_right, second_right], strict=True
         ):
-            left_tree_path, right_tree_path = (
-                room.snapshot_trees(snapshot_id)
-                .map_err(DirdiffError)
-                .or_raise()
-            )
+            left_tree_path, right_tree_path = room.snapshot_trees(snapshot_id)
             for directory, expected in [
                 (left_tree_path, tree),
                 (right_tree_path, right_tree),

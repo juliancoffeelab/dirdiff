@@ -3,14 +3,12 @@ from dirdiff.structural_engines.base import (
     Structure,
     StructureEngineConfig,
     StructureEngineProtocol,
-    StructureUnavailable,
 )
 from dirdiff.structural_engines.sem import SemStructureEngine
 
 __all__ = [
     "Structure",
     "StructureEngineConfig",
-    "StructureUnavailable",
     "structure_engine",
 ]
 

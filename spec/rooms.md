@@ -1,7 +1,16 @@
 # Rooms and captured file state
 
-A Room contains Snapshots and review Threads. A Tab's law of correspondence
-selects the Room.
+A Tab's law of correspondence selects the Room.
+
+## Model
+
+- A ChangeSource is the source of truth about code. The HUD displays. The Room
+  stands between them and keeps what neither can: Snapshots, trees and comment
+  Threads, all of which go in time.
+- Everything the Room keeps, it takes from a ChangeSource, in the request that
+  asks for it. Later reads use what was kept and never ask the source again.
+- A Snapshot is a handle to what one capture kept. It decides nothing and
+  knows nothing; the Room does.
 
 ## Boundary
 
@@ -16,15 +25,12 @@ selects the Room.
 - `find_room` finds the Room containing a Snapshot, which is globally unique.
 - A Room holds no selected Snapshot: every File and Thread operation names its
   Snapshot.
-- Room and RoomLord receive no repository, catalog or live source root, and
-  resolve no revision. `Room.capture_context()` returns the persisted selection
-  and Mark id (none for a Preset Room); passed back to `corresponding_room`,
-  they select the same Room.
+- `Room.capture_context()` returns the persisted selection and Mark id (none
+  for a Preset Room); passed back to `corresponding_room`, they select the
+  same Room.
 - Agent routes capture through the same `corresponding_room` as the browser,
   with no other Room identity, and never recapture a Room found from a
   Snapshot.
-- After capture, `/api/lazy-info`, `/api/file-diff` and `/api/file-media` read
-  captured state only.
 - Removing a repository Mark deactivates it; marking the same path again
   reactivates the same Mark id, so Room and Snapshot identity survive.
 
@@ -77,9 +83,7 @@ for equality only.
   and change classification, and the lazy override with the policy text that
   supplies it. It excludes source order, labels, aggregate counts and renderer
   output.
-- An equal Snapshot is reused only when it holds what current code requires of
-  a Snapshot; otherwise capture makes a new one. Stored Snapshots are never
-  rewritten.
+- Stored Snapshots are never rewritten.
 - Reusing an equal Snapshot re-verifies every referenced side against its
   digest, so missing or modified content fails the manifest.
 - A symbolic-link side is identified by its record, never by probing the file
@@ -87,24 +91,13 @@ for equality only.
 
 ## Stored trees
 
-- A Snapshot records either one stored complete tree (its side and address) or
-  the reason none could be stored. A Snapshot captured before trees were stored
-  records neither.
-- The other side is rebuilt as the stored tree with the Snapshot's captured
-  Files laid over it. A preset's left tree is its left Files plus every file
-  identical in a directory case's `old/` and `new/`.
-- Stored trees are shared by all Snapshots, addressed by content, and never
-  changed or removed.
-- Failing to store a tree never fails capture; it is recorded as the reason.
-  Two paths naming one file-system entry are such a failure, and neither is
-  stored over the other.
-- Room answers a Snapshot's left and right complete side trees (rebuilding the
-  other side once and keeping it, or returning the stored tree for both when
-  there are no Files), or the reason none can be had; it refuses an unknown
-  Snapshot or one that records neither.
-- Rebuilding reads only the tree store and the captured Files, never a source,
-  and refuses what it cannot rebuild faithfully: a failed File on the rebuilt
-  side, a path missing from the stored tree, or two paths naming one entry.
+- A preset's left tree is its left Files plus every file identical in a
+  directory case's `old/` and `new/`.
+- Room answers a Snapshot's left and right complete side trees; it refuses an
+  unknown Snapshot.
+- Rebuilding refuses what it cannot rebuild faithfully: a failed File on the
+  rebuilt side, a path missing from the stored tree, or two paths naming one
+  entry.
 - A rebuilt side has no executable bit and no repository-reference kind, and
   holds LFS payloads where a commit holds the pointer.
 
@@ -113,7 +106,7 @@ for equality only.
 - A Snapshot is visible only once its rows are committed, referencing a
   complete, immutable directory.
 - Thread placements for a new Snapshot are committed with it; reusing an equal
-  Snapshot derives none. Capture callers supply no predecessor or ancestry.
+  Snapshot derives none.
 - Reading Threads never creates or repairs placements. Creating a Thread
   commits its origin and first Comment together; a whole-review Thread also
   gets a placement in every existing Snapshot of its Room

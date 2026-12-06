@@ -1052,6 +1052,7 @@ class ExternalAgentRoutes:
                 source=prepared_capture.source,
                 left_label=prepared_capture.left_label,
                 right_label=prepared_capture.right_label,
+                store_tree=False,
             )
             manifest = [
                 (left.map(Path.as_posix), right.map(Path.as_posix), meta)

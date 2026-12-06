@@ -22,6 +22,7 @@ import {
 import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
 import {
   api,
+  type DiffParams,
   type EngineConfig,
   FLATFILE_BAY_KEY,
   type ManifestFile,
@@ -130,9 +131,15 @@ const START_BUDGET = 10;
 // nothing to change it to.
 const STRUCTURE_ENGINE = "sem";
 
-/** `engine` is the line-based engine whose File diff the item diff cuts. */
+/**
+ * `engine` is the line-based engine whose File diff the item diff cuts.
+ * `onOtherSnapshot` replaces the mounted Snapshot when the structure request
+ * captured a different one.
+ */
 export function StructureView(props: {
+  params: DiffParams;
   snapshotId: string;
+  onOtherSnapshot: () => void;
   engine: EngineConfig;
   files: readonly ManifestFile[];
   fileIndexes: SideFileIndexes;
@@ -151,14 +158,25 @@ export function StructureView(props: {
           "The structure request requires loaded preferences.",
         ).sem_hide_cosmetic,
       },
+      props.params,
       props.snapshotId,
+      props.onOtherSnapshot,
     ),
   );
+  // An answer about another Snapshot is never drawn over this one's diff.
+  const record = () => {
+    const answer = structure.data;
+    return answer?.snapshot_id === props.snapshotId ? answer.record : undefined;
+  };
   // One reader for every item diff this view mounts, like the lane's.
   const pins = linePins();
   return (
     <section class="structure-view" aria-label="Structure">
-      <Show when={structure.isPending}>
+      <Show
+        when={
+          structure.isPending || (structure.isSuccess && record() === undefined)
+        }
+      >
         <p class="status">Loading structure...</p>
       </Show>
       <Show when={structure.error} keyed>
@@ -168,25 +186,18 @@ export function StructureView(props: {
           </ErrorPanel>
         )}
       </Show>
-      <Show when={structure.data} keyed>
-        {(record) =>
-          record.kind === "unavailable" ? (
-            <section class="notice structure-unavailable">
-              <strong>Structure unavailable</strong>
-              <p>{record.reason}</p>
-            </section>
-          ) : (
-            <StructureGraph
-              structure={record}
-              snapshotId={props.snapshotId}
-              engine={props.engine}
-              files={props.files}
-              fileIndexes={props.fileIndexes}
-              profile={props.profile}
-              linePins={pins}
-            />
-          )
-        }
+      <Show when={record()} keyed>
+        {(record) => (
+          <StructureGraph
+            structure={record}
+            snapshotId={props.snapshotId}
+            engine={props.engine}
+            files={props.files}
+            fileIndexes={props.fileIndexes}
+            profile={props.profile}
+            linePins={pins}
+          />
+        )}
       </Show>
     </section>
   );
