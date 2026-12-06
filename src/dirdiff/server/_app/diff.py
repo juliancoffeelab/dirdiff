@@ -69,10 +69,9 @@ from dirdiff.server.base import (
 from dirdiff.structural_engines import (
     Structure,
     StructureEngineConfig,
-    StructureUnavailable,
     structure_engine,
 )
-from dirdiff.util import Err, Nothing, Ok, Option, Result, Some, catch, maybe
+from dirdiff.util import Nothing, Option, Some, maybe
 
 __all__ = ["DiffRoutes"]
 
@@ -377,8 +376,13 @@ class FileDiffQuery(ApiModel):
 
 
 class StructureQuery(ApiModel):
-    snapshot_id: str
+    selection: Json[ManifestSelection]
     engine: Json[StructureEngineConfig]
+
+
+class StructureResponse(ApiModel):
+    snapshot_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    record: Structure
 
 
 class DiffRoutes:
@@ -523,6 +527,7 @@ class DiffRoutes:
                 source=prepared.source,
                 left_label=prepared.left_label,
                 right_label=prepared.right_label,
+                store_tree=False,
             )
             snapshot_meta = room.meta(snapshot_id)
             manifest_paths = captured_manifest_paths(
@@ -599,29 +604,34 @@ class DiffRoutes:
             HTTPStatus.BAD_REQUEST: {"model": ErrorResponse},
             HTTPStatus.INTERNAL_SERVER_ERROR: {"model": ErrorResponse},
         },
-        summary="Analyse the structure of a Snapshot with a structure engine",
+        summary="Capture the repository state selected by a Tab and analyse its structure",
     )
     def serve_structure(
         self,
         params: Annotated[StructureQuery, Query()],
-    ) -> Structure | StructureUnavailable:
-        """Analyse both complete side trees of one Snapshot with the chosen
-        structure engine and serve the structure it reports.
-
-        A Snapshot whose trees cannot be had, or whose analysis fails, is a
-        normal answer, `{kind: "unavailable", reason}` with status 200. An
-        unknown Snapshot id, and a Snapshot captured before trees were stored,
-        is a bad request.
+    ) -> StructureResponse:
+        """Capture the selection, as /api/manifest does, together with the
+        complete tree the analysis needs, then analyse both side trees of
+        that Snapshot with the chosen structure engine. The answer names the
+        Snapshot it describes, which differs from the one /api/manifest gave
+        when the repository changed since. A tree that cannot be stored or
+        rebuilt, and a failed analysis, are a bad request.
         """
         try:
-            try:
-                snapshot_key = UUID(hex=params.snapshot_id)
-            except ValueError as exc:
-                raise DirdiffError(
-                    f"Unknown snapshot id: {params.snapshot_id}"
-                ) from exc
-            room = self.room_lord.find_room(snapshot_key)
-            analysed = self._structure(room, snapshot_key, params.engine)
+            prepared: PreparedCapture = params.selection.prepare(
+                self.db,
+                self.presets_root,
+                store_path=self.store_path,
+            )
+            room, snapshot_id = self.room_lord.corresponding_room(
+                mark_id=prepared.mark_id,
+                selection=prepared.correspondence,
+                source=prepared.source,
+                left_label=prepared.left_label,
+                right_label=prepared.right_label,
+                store_tree=True,
+            )
+            record = self._structure(room, snapshot_id, params.engine)
         except DirdiffError as exc:
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST,
@@ -634,33 +644,18 @@ class DiffRoutes:
                 detail="Internal server error.",
             ) from exc
 
-        match analysed:
-            case Ok(value=structure):
-                return structure
-            case Err(error=error):
-                return StructureUnavailable(
-                    kind="unavailable", reason=str(error)
-                )
+        return StructureResponse(snapshot_id=snapshot_id.hex, record=record)
 
     def _structure(
         self,
         room: Room,
         snapshot_key: UUID,
         config: StructureEngineConfig,
-    ) -> Result[Structure, DirdiffError]:
-        """The structure, or why no analysis could be made. A Snapshot that
-        cannot be analysed at all raises instead.
-        """
-        match room.snapshot_trees(snapshot_key):
-            case Ok(value=(old_tree, new_tree)):
-                pass
-            case Err(error=reason):
-                return Err(DirdiffError(reason))
+    ) -> Structure:
+        old_tree, new_tree = room.snapshot_trees(snapshot_key)
         if len(list(room.manifested(snapshot_key))) == 0:
-            return Ok(Structure(kind="structure", items=[], relations=[]))
-        return catch(DirdiffError)(structure_engine(config).analyse)(
-            old_tree, new_tree
-        )
+            return Structure(kind="structure", items=[], relations=[])
+        return structure_engine(config).analyse(old_tree, new_tree)
 
     @routes.get(
         "/api/file-diff",

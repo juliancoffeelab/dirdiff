@@ -2225,3 +2225,96 @@ def test_gitlinks_review_as_commit_ids_through_the_head_tab(
             (row["status"], row["right_text"])
             for row in bay["kind_data"]["rows"]
         ] == [("insert", embedded)]
+
+
+def test_manifest_capture_stores_no_tree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    create_committed_repo(repo, branch="main")
+    (repo / "alpha.txt").write_text("two\n", encoding="utf-8")
+    client, project_id = create_repo_client(repo)
+    selection = {
+        "tab": "refs",
+        "project_id": project_id,
+        "left": "index",
+        "right": "worktree",
+        "show_untracked": False,
+    }
+
+    manifest = client.get(
+        "/api/manifest", params={"selection": json.dumps(selection)}
+    )
+
+    assert manifest.status_code == 200, manifest.text
+    trees = tmp_path / ".repo-dirdiff-test-store" / "trees"
+    assert list(trees.iterdir()) == []
+
+
+def test_structure_records_a_tree_on_the_equal_snapshot(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    create_committed_repo(repo, branch="main")
+    (repo / "alpha.txt").write_text("two\n", encoding="utf-8")
+    client, project_id = create_repo_client(repo)
+    selection = json.dumps(
+        {
+            "tab": "refs",
+            "project_id": project_id,
+            "left": "index",
+            "right": "worktree",
+            "show_untracked": False,
+        }
+    )
+    manifest = client.get("/api/manifest", params={"selection": selection})
+    assert manifest.status_code == 200, manifest.text
+
+    structure = client.get(
+        "/api/structure",
+        params={
+            "selection": selection,
+            "engine": '{"engine":"sem","hide_cosmetic":false}',
+        },
+    )
+
+    assert structure.status_code == 200, structure.text
+    assert structure.json()["snapshot_id"] == manifest.json()["snapshot_id"]
+    trees = tmp_path / ".repo-dirdiff-test-store" / "trees"
+    assert len(list(trees.iterdir())) == 1
+
+
+def test_structure_after_a_change_names_the_new_snapshot(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    create_committed_repo(repo, branch="main")
+    (repo / "alpha.txt").write_text("two\n", encoding="utf-8")
+    client, project_id = create_repo_client(repo)
+    selection = json.dumps(
+        {
+            "tab": "refs",
+            "project_id": project_id,
+            "left": "index",
+            "right": "worktree",
+            "show_untracked": False,
+        }
+    )
+    manifest = client.get("/api/manifest", params={"selection": selection})
+    assert manifest.status_code == 200, manifest.text
+    (repo / "alpha.txt").write_text("three\n", encoding="utf-8")
+
+    structure = client.get(
+        "/api/structure",
+        params={
+            "selection": selection,
+            "engine": '{"engine":"sem","hide_cosmetic":false}',
+        },
+    )
+    again = client.get("/api/manifest", params={"selection": selection})
+
+    assert structure.status_code == 200, structure.text
+    assert again.status_code == 200, again.text
+    assert structure.json()["snapshot_id"] != manifest.json()["snapshot_id"]
+    assert structure.json()["snapshot_id"] == again.json()["snapshot_id"]

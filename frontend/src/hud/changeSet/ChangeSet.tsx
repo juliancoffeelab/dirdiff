@@ -279,6 +279,9 @@ function ChangeSetContent(props: ChangeSetContentProps): JSX.Element {
                   onFileSequenceChange={(stop) => {
                     stopFileSequence = stop;
                   }}
+                  onReload={() => {
+                    void reloadSnapshot();
+                  }}
                 />
               </UnexpectedErrorBoundary>
             )}
@@ -312,6 +315,7 @@ type ReviewSnapshotBoundaryProps = Omit<
   view: HudView;
   historyOpen: boolean;
   onHistoryOpenChange(open: boolean): void;
+  onReload(): void;
 };
 
 type ChangeSetFileLaneProps = ChangeSetSnapshotProps & {
@@ -534,7 +538,9 @@ function ReviewSnapshotBoundary(
                     retryOnR={false}
                   >
                     <StructureView
+                      params={props.params}
                       snapshotId={props.manifest.snapshot_id}
+                      onOtherSnapshot={props.onReload}
                       engine={engine}
                       files={files}
                       fileIndexes={{ old: oldFileIndexes, new: newFileIndexes }}

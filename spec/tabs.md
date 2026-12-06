@@ -16,16 +16,14 @@
 
 - The Structure view shows a Snapshot's record as a graph of items and
   relations.
-- `GET /api/structure?snapshot_id&engine`, where `engine` is the JSON
-  `StructureEngineConfig`, answers the record of that Snapshot from that
-  structural engine ([`engines.md`](engines.md#structural-engines)).
+- `GET /api/structure?selection&engine`, where `selection` is the Tab's
+  selection as for `/api/manifest` and `engine` is the JSON
+  `StructureEngineConfig`, captures with the tree and answers the record from
+  that structural engine ([`engines.md`](engines.md#structural-engines))
+  together with the id of the Snapshot it belongs to.
 - The record reflects the Snapshot only, never the worktree, so the limits of
   a rebuilt side ([`rooms.md`](rooms.md#stored-trees)) are its limits.
-- A Snapshot that cannot be analysed answers `{kind: "unavailable", reason}`
-  with status 200. That answer is not part of the Snapshot: asking again
-  analyses again.
-- An unknown Snapshot, or one captured before trees were stored, is a bad
-  request.
+- A selection that cannot be captured is a bad request.
 - While it shows, the File lane is not mounted: no hunk is selected and
   scroll-follow is not installed.
 - The item panel reads an item's File through the File lane's

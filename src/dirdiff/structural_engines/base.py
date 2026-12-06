@@ -20,7 +20,6 @@ __all__ = [
     "StructureItem",
     "StructureItemSide",
     "StructureRelation",
-    "StructureUnavailable",
 ]
 
 
@@ -130,11 +129,6 @@ class Structure(_StructureModel):
             assert relation.source in keys, relation
             assert relation.target in keys, relation
         return self
-
-
-class StructureUnavailable(_StructureModel):
-    kind: Literal["unavailable"]
-    reason: str
 
 
 class StructureEngineProtocol(Protocol):

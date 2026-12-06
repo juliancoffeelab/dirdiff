@@ -676,41 +676,43 @@ const StructureEngineConfigSchema = z.strictObject({
 });
 export type StructureEngineConfig = z.infer<typeof StructureEngineConfigSchema>;
 
-const SnapshotStructureSchema = z.discriminatedUnion("kind", [
-  z
-    .strictObject({
-      kind: z.literal("structure"),
-      items: z.array(StructureItemSchema),
-      relations: z.array(StructureRelationSchema),
-    })
-    .superRefine((structure, context) => {
-      const keys = new Set(structure.items.map((item) => item.key));
-      if (keys.size !== structure.items.length) {
-        context.addIssue({ code: "custom", message: "Duplicate item key." });
+const SnapshotStructureSchema = z
+  .strictObject({
+    kind: z.literal("structure"),
+    items: z.array(StructureItemSchema),
+    relations: z.array(StructureRelationSchema),
+  })
+  .superRefine((structure, context) => {
+    const keys = new Set(structure.items.map((item) => item.key));
+    if (keys.size !== structure.items.length) {
+      context.addIssue({ code: "custom", message: "Duplicate item key." });
+    }
+    for (const relation of structure.relations) {
+      if (!keys.has(relation.source) || !keys.has(relation.target)) {
+        context.addIssue({
+          code: "custom",
+          message: `Relation ${relation.source} -> ${relation.target} names a missing item.`,
+        });
       }
-      for (const relation of structure.relations) {
-        if (!keys.has(relation.source) || !keys.has(relation.target)) {
+    }
+    for (const item of structure.items) {
+      for (const side of [item.old, item.new]) {
+        if (side?.parent != null && !keys.has(side.parent)) {
           context.addIssue({
             code: "custom",
-            message: `Relation ${relation.source} -> ${relation.target} names a missing item.`,
+            message: `Item ${item.key} names a missing parent ${side.parent}.`,
           });
         }
       }
-      for (const item of structure.items) {
-        for (const side of [item.old, item.new]) {
-          if (side?.parent != null && !keys.has(side.parent)) {
-            context.addIssue({
-              code: "custom",
-              message: `Item ${item.key} names a missing parent ${side.parent}.`,
-            });
-          }
-        }
-      }
-    }),
-  z.strictObject({ kind: z.literal("unavailable"), reason: z.string() }),
-]);
+    }
+  });
 
 export type SnapshotStructure = z.infer<typeof SnapshotStructureSchema>;
+
+const StructureAnswerSchema = z.strictObject({
+  snapshot_id: z.string(),
+  record: SnapshotStructureSchema,
+});
 
 /**
  * Which drawn box of an item the item panel cuts: `both` for an item that
@@ -2179,25 +2181,42 @@ export const api = {
       });
     },
 
-    // Every fetch analyses both whole trees; the answer lives only here.
-    structure(engine: StructureEngineConfig, snapshotId: string) {
+    // Every fetch captures the selection with its tree and analyses both
+    // whole trees; the answer lives only here. The answer belongs to the
+    // mounted Snapshot only when it names it; otherwise `onOtherSnapshot`
+    // runs, as the repository changed since that Snapshot was captured.
+    structure(
+      engine: StructureEngineConfig,
+      params: DiffParams,
+      mountedSnapshotId: string,
+      onOtherSnapshot: () => void,
+    ) {
       return queryOptions({
-        queryKey: ["change-set", "structure", engine, snapshotId] as const,
-        queryFn: ({ signal: abortSignal }) => {
-          const search = snapshotSearchParams(snapshotId);
-          search.set(
-            "engine",
-            JSON.stringify(StructureEngineConfigSchema.parse(engine)),
-          );
-          return requestJson(
+        queryKey: [
+          "change-set",
+          "structure",
+          engine,
+          params,
+          mountedSnapshotId,
+        ] as const,
+        queryFn: async ({ signal: abortSignal }) => {
+          const search = new URLSearchParams({
+            selection: JSON.stringify(params),
+            engine: JSON.stringify(StructureEngineConfigSchema.parse(engine)),
+          });
+          const answer = await requestJson(
             {
               input: `/api/structure?${search.toString()}`,
               init: {},
               abortSignal,
               timeoutMs: SLOW_DIFF_TIMEOUT_MS,
             },
-            SnapshotStructureSchema,
+            StructureAnswerSchema,
           );
+          if (answer.snapshot_id !== mountedSnapshotId) {
+            onOtherSnapshot();
+          }
+          return answer;
         },
         meta: { errorTitle: "Failed to load structure" },
         ...snapshotQuery,

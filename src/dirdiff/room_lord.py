@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import BytesIO
@@ -63,12 +64,10 @@ from dirdiff.review import (
     thread_objects,
 )
 from dirdiff.util import (
-    Err,
     JsonValue,
     Nothing,
     Ok,
     Option,
-    Result,
     Some,
     image_media_type,
 )
@@ -666,11 +665,9 @@ class Room:
         assert path.is_dir(), f"Snapshot directory is missing: {path}"
         return path
 
-    def snapshot_trees(
-        self, snapshot_id: UUID
-    ) -> Result[tuple[Path, Path], str]:
-        """The left and right complete side trees of a Snapshot of this Room,
-        or why they cannot be had. Both are immutable directories that are
+    def snapshot_trees(self, snapshot_id: UUID) -> tuple[Path, Path]:
+        """The left and right complete side trees of a Snapshot of this Room.
+        Both are immutable directories that are
         never removed, so a path names one tree for as long as it exists.
 
         The stored side is the tree capture stored. The other side is rebuilt
@@ -683,42 +680,36 @@ class Room:
         payload where a commit holds the pointer: the Snapshot
         does not store those facts. A rebuild fails for a File whose capture
         failed, a stored tree that does not hold a path a File has on that
-        side, and two paths that name one entry on this file system; a later
-        call rebuilds again.
+        side, and two paths that name one entry on this file system, raising
+        `DirdiffError`; a later call rebuilds again.
 
-        Raises `DirdiffError` for an unknown Snapshot and for one captured
-        before trees were stored: neither can be analysed, whatever is asked.
+        Raises `DirdiffError` for an unknown Snapshot. The Snapshot must
+        record its tree: a capture asked for it.
         """
         self.meta(snapshot_id)
         match self._database.snapshot_tree(self._identity, snapshot_id.hex):
-            case Some(value=recorded):
+            case Some(value=tree):
                 pass
             case Nothing():
-                raise DirdiffError(
-                    f"Snapshot {snapshot_id.hex} was captured before its trees "
-                    "were stored; capture a new Snapshot to review its "
-                    "structure."
+                raise AssertionError(
+                    f"Snapshot {snapshot_id.hex} records no tree; no capture "
+                    "asked for it."
                 )
-        match recorded:
-            case Ok(value=tree):
-                pass
-            case Err(error=reason):
-                return Err(reason)
         stored_side = tree.side
         stored_path = self._trees_path / tree.tree_key.hex()
         assert stored_path.is_dir(), f"Stored tree is missing: {stored_path}"
         rebuilt_path = self._rebuilt_path / snapshot_id.hex
         trees = (
-            Ok((stored_path, rebuilt_path))
+            (stored_path, rebuilt_path)
             if stored_side == "left"
-            else Ok((rebuilt_path, stored_path))
+            else (rebuilt_path, stored_path)
         )
         if rebuilt_path.is_dir():
             return trees
         snapshot = self._database.snapshot(self._identity, snapshot_id.hex)
         assert snapshot is not None, "a Snapshot with meta has a record"
         if len(snapshot.files) == 0:
-            return Ok((stored_path, stored_path))
+            return (stored_path, stored_path)
         other_side: Literal["left", "right"] = (
             "right" if stored_side == "left" else "left"
         )
@@ -773,18 +764,15 @@ class Room:
                 try:
                     path.unlink()
                 except OSError as error:
-                    return Err(
+                    raise DirdiffError(
                         f"The stored {stored_side} tree does not hold "
                         f"{leaving.value.repository_path}: {error}"
-                    )
+                    ) from error
                 parent = path.parent
                 while parent != staging and not any(parent.iterdir()):
                     parent.rmdir()
                     parent = parent.parent
-            try:
-                write_tree_files(staging, arriving_files())
-            except DirdiffError as error:
-                return Err(str(error))
+            write_tree_files(staging, arriving_files())
             try:
                 # Atomic, so a reader sees no tree or a complete one.
                 staging.rename(rebuilt_path)
@@ -832,6 +820,7 @@ class RoomLord:
         source: ChangeSourceProtocol,
         left_label: str,
         right_label: str,
+        store_tree: bool,
     ) -> tuple[Room, UUID]:
         # Correspondence only identifies the Room; Snapshot equality comes from
         # what the source reports.
@@ -911,6 +900,7 @@ class RoomLord:
             source=source,
             left_label=left_label,
             right_label=right_label,
+            store_tree=store_tree,
         )
         return room, snapshot_id
 
@@ -1015,7 +1005,13 @@ class _SnapshotStore:
         source: ChangeSourceProtocol,
         left_label: str,
         right_label: str,
+        store_tree: bool,
     ) -> UUID:
+        """Capture a Snapshot of the source, or find the equal one. With
+        `store_tree`, the source's tree is stored and recorded on the Snapshot
+        unless it already records one, and a tree that cannot be stored raises
+        `DirdiffError`; without it, no tree is read.
+        """
         self._staging_path.mkdir(parents=True, exist_ok=True)
         self._snapshots_path.mkdir(parents=True, exist_ok=True)
         self._trees_path.mkdir(parents=True, exist_ok=True)
@@ -1053,8 +1049,29 @@ class _SnapshotStore:
             if Some.present(side)
         }
 
-        # Each side's tree beyond the captured Files; one of them is stored.
+        # Each side's tree beyond the captured Files; one of them is stored
+        # when asked for.
         tree_identities = source.full_tree_identities()
+
+        def stored_tree() -> StoredTreeRecord:
+            tree_side = source.tree_side()
+            tree_key = hashlib.sha256(
+                tree_identities[0 if tree_side == "left" else 1]
+            ).digest()
+            self._store_tree(source, tree_key)
+            return StoredTreeRecord(tree_side, tree_key)
+
+        @contextmanager
+        def publication_lock() -> Iterator[None]:
+            # TODO: Unify this lock protocol with `room_write_lock` in
+            # `dirdiff.review.base` so Snapshot publication and all review
+            # writes use one shared context manager.
+            with self._thread_lock, self._lock_path.open("a+b") as lock_file:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
         def captured_state_hash() -> bytes:
             digest = hashlib.sha256(_SNAPSHOT_HASH_DOMAIN)
@@ -1135,6 +1152,20 @@ class _SnapshotStore:
                             target_hash=symlink.target.map(
                                 lambda target: target.content_hash
                             ),
+                        )
+            if store_tree and not Some.present(
+                self._database.snapshot_tree(self._identity, snapshot_id)
+            ):
+                tree = stored_tree()
+                with publication_lock():
+                    # A concurrent capture may have recorded it meanwhile.
+                    if not Some.present(
+                        self._database.snapshot_tree(
+                            self._identity, snapshot_id
+                        )
+                    ):
+                        self._database.record_snapshot_tree(
+                            self._identity, snapshot_id, tree
                         )
             return UUID(hex=snapshot_id)
 
@@ -1355,73 +1386,60 @@ class _SnapshotStore:
                         file.lazy_reason_content,
                     )
 
-            # A tree that cannot be stored is this Snapshot's recorded reason,
-            # not a capture failure.
-            tree: Result[StoredTreeRecord, str]
-            try:
-                tree_side = source.tree_side()
-                tree_key = hashlib.sha256(
-                    tree_identities[0 if tree_side == "left" else 1]
-                ).digest()
-                self._store_tree(source, tree_key)
-                tree = Ok(StoredTreeRecord(tree_side, tree_key))
-            except DirdiffError as error:
-                tree = Err(str(error))
+            tree: Option[StoredTreeRecord] = (
+                Some(stored_tree()) if store_tree else Nothing()
+            )
 
-            # TODO: Unify this lock protocol with `room_write_lock` in
-            # `dirdiff.review.base` so Snapshot publication and all review
-            # writes use one shared context manager.
-            with self._thread_lock, self._lock_path.open("a+b") as lock_file:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-                try:
-                    visible_id = self._database.snapshot_id_for_content(
-                        self._identity,
-                        snapshot_hash,
+            with publication_lock():
+                visible_id = self._database.snapshot_id_for_content(
+                    self._identity,
+                    snapshot_hash,
+                )
+                if visible_id is None:
+                    published_snapshot = SnapshotRecord(
+                        id=snapshot_id.hex,
+                        content_hash=snapshot_hash,
+                        meta=SnapshotMetaRecord(
+                            left_label=left_label,
+                            right_label=right_label,
+                            added_lines=added_lines,
+                            removed_lines=removed_lines,
+                        ),
+                        files=tuple(files),
                     )
-                    if visible_id is None:
-                        published_snapshot = SnapshotRecord(
-                            id=snapshot_id.hex,
-                            content_hash=snapshot_hash,
-                            meta=SnapshotMetaRecord(
-                                left_label=left_label,
-                                right_label=right_label,
-                                added_lines=added_lines,
-                                removed_lines=removed_lines,
-                            ),
-                            files=tuple(files),
+                    # Thread derivation reads the target Snapshot's own
+                    # captured text (region relocation), so the bytes must
+                    # already sit at their final address before it runs.
+                    staging_path.rename(final_path)
+                    try:
+                        review_threads = derive_room_threads(
+                            database=self._database,
+                            identity=self._identity,
+                            target_snapshot=published_snapshot,
                         )
-                        # Thread derivation reads the target Snapshot's own
-                        # captured text (region relocation), so the bytes must
-                        # already sit at their final address before it runs.
-                        staging_path.rename(final_path)
-                        try:
-                            review_threads = derive_room_threads(
-                                database=self._database,
-                                identity=self._identity,
-                                target_snapshot=published_snapshot,
-                            )
-                            self._database.publish(
-                                self._identity,
-                                published_snapshot,
-                                lazy_reasons=lazy_reasons,
-                                review_threads=review_threads,
-                                tree=tree,
-                            )
-                        except BaseException:
-                            # Derivation or publication failed after the
-                            # rename: restore the staging address so cleanup
-                            # removes the bytes and no orphaned, untracked
-                            # Snapshot directory survives at its published
-                            # address. Publication itself is one transaction,
-                            # so no database rows exist either way.
-                            final_path.rename(staging_path)
-                            raise
-                        visible_id = snapshot_id.hex
-                    else:
-                        return verified_retained_snapshot(visible_id)
-                    return UUID(hex=visible_id)
-                finally:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                        self._database.publish(
+                            self._identity,
+                            published_snapshot,
+                            lazy_reasons=lazy_reasons,
+                            review_threads=review_threads,
+                        )
+                    except BaseException:
+                        # Derivation or publication failed after the
+                        # rename: restore the staging address so cleanup
+                        # removes the bytes and no orphaned, untracked
+                        # Snapshot directory survives at its published
+                        # address. Publication itself is one transaction,
+                        # so no database rows exist either way.
+                        final_path.rename(staging_path)
+                        raise
+                    if Some.present(tree):
+                        self._database.record_snapshot_tree(
+                            self._identity, snapshot_id.hex, tree.value
+                        )
+                    return snapshot_id
+            # Outside the lock: an equal Snapshot that lacks its tree takes the
+            # lock again to record it.
+            return verified_retained_snapshot(visible_id)
         finally:
             if staging_path.exists():
                 shutil.rmtree(staging_path)

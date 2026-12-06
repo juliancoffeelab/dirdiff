@@ -214,8 +214,7 @@ class SnapshotMeta(TableBase):
 class SnapshotTree(TableBase):
     """The one side of a Snapshot whose complete tree capture stored.
 
-    A Snapshot captured since trees are stored has exactly one row here or in
-    `snapshot_tree_unavailable`; an older one has neither.
+    A Snapshot has no row until a capture asks for its tree.
     """
 
     __tablename__ = "snapshot_tree"
@@ -231,21 +230,6 @@ class SnapshotTree(TableBase):
     )
     side: Mapped[str] = mapped_column(String, nullable=False)
     tree_key: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
-
-
-class SnapshotTreeUnavailable(TableBase):
-    __tablename__ = "snapshot_tree_unavailable"
-    __table_args__ = (
-        CheckConstraint(
-            func.length(column("reason")) > 0,
-            name="ck_snapshot_tree_unavailable_reason",
-        ),
-    )
-    snapshot_id: Mapped[str] = mapped_column(
-        ForeignKey("snapshot.id"),
-        primary_key=True,
-    )
-    reason: Mapped[str] = mapped_column(String, nullable=False)
 
 
 class SnapshotFile(TableBase):
@@ -1628,7 +1612,6 @@ class RoomStore:
         *,
         lazy_reasons: dict[str, tuple[str, Optional[str]]],
         review_threads: tuple[ReviewThreadRecord, ...],
-        tree: Result[StoredTreeRecord, str],
     ) -> None:
         assert identity.tab in {
             "head",
@@ -1804,26 +1787,6 @@ class RoomStore:
                     removed_lines=snapshot.meta.removed_lines,
                 )
             )
-            match tree:
-                case Ok(
-                    value=StoredTreeRecord(side=tree_side, tree_key=tree_key)
-                ):
-                    assert tree_side in {"left", "right"}
-                    assert len(tree_key) == 32
-                    session.execute(
-                        insert(SnapshotTree).values(
-                            snapshot_id=snapshot.id,
-                            side=tree_side,
-                            tree_key=tree_key,
-                        )
-                    )
-                case Err(error=reason):
-                    assert reason != "", "a tree's absence needs a reason"
-                    session.execute(
-                        insert(SnapshotTreeUnavailable).values(
-                            snapshot_id=snapshot.id, reason=reason
-                        )
-                    )
             if snapshot.files != ():
                 session.execute(
                     insert(SnapshotFile),
@@ -2027,9 +1990,9 @@ class RoomStore:
         self,
         identity: RoomIdentity,
         snapshot_id: str,
-    ) -> Option[Result[StoredTreeRecord, str]]:
-        """The stored tree, or the reason capture recorded for storing none.
-        Nothing for a Snapshot captured before trees were stored.
+    ) -> Option[StoredTreeRecord]:
+        """The stored tree; Nothing for a Snapshot no capture asked a tree
+        of.
         """
         mark_clause = (
             Room.mark_id.is_(None)
@@ -2038,19 +2001,11 @@ class RoomStore:
         )
         with Session(self.engine) as session:
             row = session.execute(
-                select(
-                    SnapshotTree.side,
-                    SnapshotTree.tree_key,
-                    SnapshotTreeUnavailable.reason,
-                )
+                select(SnapshotTree.side, SnapshotTree.tree_key)
                 .select_from(Snapshot)
                 .join(Room, Room.id == Snapshot.room_id)
                 .outerjoin(
                     SnapshotTree, SnapshotTree.snapshot_id == Snapshot.id
-                )
-                .outerjoin(
-                    SnapshotTreeUnavailable,
-                    SnapshotTreeUnavailable.snapshot_id == Snapshot.id,
                 )
                 .where(
                     Snapshot.id == snapshot_id,
@@ -2059,18 +2014,46 @@ class RoomStore:
                     mark_clause,
                 )
             ).one()
-        assert row.side is None or row.reason is None, (
-            f"Snapshot {snapshot_id} both stores a tree and lacks one"
-        )
-        if row.reason is not None:
-            return Some(Err(row.reason))
         if row.side is None:
             return Nothing()
         assert row.side in {"left", "right"}, row.side
         side: Literal["left", "right"] = (
             "left" if row.side == "left" else "right"
         )
-        return Some(Ok(StoredTreeRecord(side, row.tree_key)))
+        return Some(StoredTreeRecord(side, row.tree_key))
+
+    def record_snapshot_tree(
+        self,
+        identity: RoomIdentity,
+        snapshot_id: str,
+        tree: StoredTreeRecord,
+    ) -> None:
+        """Record the stored tree of a Snapshot that records none."""
+        assert tree.side in {"left", "right"}
+        assert len(tree.tree_key) == 32
+        mark_clause = (
+            Room.mark_id.is_(None)
+            if identity.mark_id is None
+            else Room.mark_id == identity.mark_id
+        )
+        with Session(self.engine) as session, session.begin():
+            session.execute(
+                select(Snapshot.id)
+                .join(Room, Room.id == Snapshot.room_id)
+                .where(
+                    Snapshot.id == snapshot_id,
+                    Room.tab == identity.tab,
+                    Room.backend_key == identity.correspondence_key,
+                    mark_clause,
+                )
+            ).one()
+            session.execute(
+                insert(SnapshotTree).values(
+                    snapshot_id=snapshot_id,
+                    side=tree.side,
+                    tree_key=tree.tree_key,
+                )
+            )
 
     def snapshot_file(
         self,
