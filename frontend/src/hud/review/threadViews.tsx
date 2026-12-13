@@ -16,6 +16,8 @@ import {
   threadOutdated,
   type ReviewAuthor,
   type ReviewComment,
+  type ReviewDiffHunk,
+  type ReviewExcerpt,
   type ReviewId,
   type ReviewThread,
 } from "../../api/api";
@@ -413,12 +415,15 @@ export function ThreadCard(props: {
       <>
         <span class="review-thread-state-dot" aria-hidden="true" />
         <AuthorName author={firstComment().author} />
-        <span class="review-thread-location" title={excerptPath ?? undefined}>
-          {excerptFileName}
-          <Show when={textOrigin} keyed>
-            {(text) => <> · L{text.excerpt.selected_start_line}</>}
-          </Show>
-        </span>
+        {/* An expanded text Thread names its location in the snippet. */}
+        <Show when={!props.expanded || textOrigin === null}>
+          <span class="review-thread-location" title={excerptPath ?? undefined}>
+            {excerptFileName}
+            <Show when={textOrigin} keyed>
+              {(text) => <> · L{text.excerpt.selected_start_line}</>}
+            </Show>
+          </span>
+        </Show>
         <Show when={placementNote()}>
           {(note) => (
             <span class="review-warning" title={note()}>
@@ -436,8 +441,17 @@ export function ThreadCard(props: {
     // The History column is 880px wide, so 12px bodies wrap at roughly 120
     // characters per 17px line. Length/7 approximates the wrapped text
     // height; constants price the comment chrome and the code excerpt.
+    // A diff row of a reply's change is about 14px tall.
     const commentPixels = props.thread.comments.reduce(
-      (total, comment) => total + 90 + (comment.body ?? "").length / 7,
+      (total, comment) =>
+        total +
+        90 +
+        (comment.body ?? "").length / 7 +
+        (comment.change?.kind === "pieces" ? comment.change.pieces : []).reduce(
+          (rows, piece) => rows + 2 + piece.excerpt.rows.length,
+          0,
+        ) *
+          14,
       0,
     );
     return Math.round(140 + (textOrigin !== null ? 240 : 0) + commentPixels);
@@ -543,29 +557,7 @@ export function ThreadCard(props: {
           {(note) => <p class="review-no-location">{note()}</p>}
         </Show>
         <Show when={textOrigin?.excerpt} keyed>
-          {(excerpt) => (
-            <pre class="review-excerpt" data-side={excerpt.side}>
-              <For each={excerpt.lines}>
-                {(line, index) => {
-                  const lineNumber = excerpt.start_line + index();
-                  const selected =
-                    excerpt.selected_start_line <= lineNumber &&
-                    lineNumber <= excerpt.selected_end_line;
-                  return (
-                    <span
-                      class="review-excerpt-line"
-                      classList={{ "review-excerpt-selected": selected }}
-                    >
-                      <span class="review-excerpt-line-number">
-                        {lineNumber}
-                      </span>
-                      <span class="review-excerpt-code">{line}</span>
-                    </span>
-                  );
-                }}
-              </For>
-            </pre>
-          )}
+          {(excerpt) => <DiffHunkView hunk={excerpt} selected={excerpt} />}
         </Show>
         <ol class="review-comments">
           <For each={props.thread.comments}>
@@ -593,7 +585,9 @@ export function ThreadCard(props: {
                     authoredByCurrentProfile(comment)
                   }
                   deletable={
-                    props.thread.state !== "deleted" && !comment.deleted
+                    props.thread.state !== "deleted" &&
+                    !comment.deleted &&
+                    comment.change === null
                   }
                   deletePending={props.commentDeletePending(comment.comment_id)}
                   onEdit={() => props.onEdit(comment)}
@@ -903,6 +897,67 @@ function CommentBody(props: {
   return <div class="review-comment-body">{tree().children.map(block)}</div>;
 }
 
+function DiffHunkView(props: {
+  hunk: ReviewDiffHunk;
+  selected: ReviewExcerpt | null;
+}): JSX.Element {
+  function selected(row: ReviewDiffHunk["rows"][number] | undefined): boolean {
+    const selection = props.selected;
+    if (row === undefined || selection === null) {
+      return false;
+    }
+    const number =
+      selection.selected_column === "old" ? row.old_line : row.new_line;
+    return (
+      number !== null &&
+      selection.selected_start_line <= number &&
+      number <= selection.selected_end_line
+    );
+  }
+  // Rows of the other column inside the run sit inside its outline.
+  const run = createMemo(() => {
+    const flags = props.hunk.rows.map(selected);
+    return { first: flags.indexOf(true), last: flags.lastIndexOf(true) };
+  });
+  return (
+    <pre class="review-excerpt">
+      <span class="review-excerpt-header">
+        {[props.hunk.path, ...props.hunk.structure].join(" › ")}
+        <Show when={props.hunk.label}>
+          {(label) => <span class="review-excerpt-label">{label()}</span>}
+        </Show>
+      </span>
+      <For each={props.hunk.rows}>
+        {(row, index) => {
+          const first = run().first;
+          const last = run().last;
+          return (
+            <span
+              class="review-excerpt-line"
+              classList={{
+                "review-excerpt-selected": selected(row),
+                "review-excerpt-run":
+                  first !== -1 && first <= index() && index() <= last,
+                "review-excerpt-run-first": index() === first,
+                "review-excerpt-run-last": index() === last,
+                "review-excerpt-removed": row.kind === "removed",
+                "review-excerpt-added": row.kind === "added",
+              }}
+            >
+              <span class="review-excerpt-line-number">{row.old_line}</span>
+              <span class="review-excerpt-line-number">{row.new_line}</span>
+              <span class="review-excerpt-sign">
+                {row.kind === "added" ? "+" : row.kind === "removed" ? "-" : ""}
+              </span>
+              <span class="review-excerpt-code">{row.text}</span>
+            </span>
+          );
+        }}
+      </For>
+    </pre>
+  );
+}
+
 function ReviewCommentView(props: {
   comment: ReviewComment;
   snapshotId: ReviewId;
@@ -970,6 +1025,62 @@ function ReviewCommentView(props: {
             />
           </Show>
         )}
+        <Show when={props.comment.change?.kind === "later-snapshot"}>
+          <p class="review-change-more">
+            Reload the code to see the code snippets.
+          </p>
+        </Show>
+        <Show
+          when={props.comment.change?.kind === "pieces" && props.comment.change}
+        >
+          {(change) => (
+            <div class="review-change">
+              <For each={change().pieces}>
+                {(piece) => (
+                  <>
+                    <Show when={piece.note}>
+                      {(note) => <p class="review-piece-note">{note()}</p>}
+                    </Show>
+                    <DiffHunkView
+                      hunk={piece.excerpt}
+                      selected={piece.excerpt}
+                    />
+                  </>
+                )}
+              </For>
+              <For each={change().unpointed}>
+                {(file) => {
+                  const [shown, setShown] = createSignal(false);
+                  const count = file.hunks.length;
+                  return (
+                    <>
+                      <p class="review-change-more" title={file.path}>
+                        {count} more {count === 1 ? "piece" : "pieces"} of this
+                        change in{" "}
+                        {file.path.slice(file.path.lastIndexOf("/") + 1)}, not
+                        pointed at ·{" "}
+                        <button
+                          type="button"
+                          aria-expanded={shown()}
+                          onClick={() => setShown(!shown())}
+                        >
+                          {shown() ? "hide" : "show"}
+                        </button>
+                      </p>
+                      <Show when={shown()}>
+                        <For each={file.hunks}>
+                          {(hunk) => (
+                            <DiffHunkView hunk={hunk} selected={null} />
+                          )}
+                        </For>
+                      </Show>
+                    </>
+                  );
+                }}
+              </For>
+            </div>
+          )}
+        </Show>
         <Show when={props.editDraft}>
           {(draft) => {
             assert(

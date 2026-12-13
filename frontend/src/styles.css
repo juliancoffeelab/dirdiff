@@ -2187,8 +2187,42 @@ h1 {
 
 .review-excerpt-line {
   display: grid;
-  grid-template-columns: 4ch minmax(0, 1fr);
+  grid-template-columns: 6ch 6ch 2ch minmax(0, 1fr);
   min-height: 1.35em;
+}
+
+.review-excerpt-header {
+  display: block;
+  padding: 0 6px 3px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.review-excerpt-label {
+  margin-left: 8px;
+  color: var(--ink-faint);
+}
+
+.review-excerpt-removed {
+  background: var(--red-tint);
+}
+
+.review-excerpt-added {
+  background: var(--green-tint);
+}
+
+.review-excerpt-sign {
+  text-align: center;
+  user-select: none;
+}
+
+.review-excerpt-removed .review-excerpt-sign {
+  color: var(--red);
+}
+
+.review-excerpt-added .review-excerpt-sign {
+  color: var(--green);
 }
 
 .review-excerpt-line-number {
@@ -2264,8 +2298,66 @@ h1 {
   display: none;
 }
 
-.review-excerpt-selected {
-  background: var(--blue-mark);
+/* The outline of a pinned line, open towards the line numbers, drawn once
+   around the whole run of rows on top of the cells' own backgrounds. */
+.review-excerpt-run {
+  position: relative;
+}
+
+.review-excerpt-run::after {
+  --run-top: 0 0 0 0 transparent;
+  --run-bottom: 0 0 0 0 transparent;
+  content: "";
+  position: absolute;
+  /* Past the two line-number columns. */
+  inset: 0 0 0 12ch;
+  pointer-events: none;
+  box-shadow:
+    inset -2px 0 0 var(--blue),
+    var(--run-top),
+    var(--run-bottom);
+}
+
+.review-excerpt-run-first::after {
+  --run-top: inset 0 2px 0 var(--blue);
+}
+
+.review-excerpt-run-last::after {
+  --run-bottom: inset 0 -2px 0 var(--blue);
+}
+
+.review-excerpt-selected .review-excerpt-line-number {
+  color: var(--blue-deep);
+  background: var(--relocated-tint);
+  font-weight: 600;
+}
+
+.review-excerpt-run:not(.review-excerpt-added, .review-excerpt-removed) {
+  background: var(--blue-tint);
+}
+
+.review-change .review-excerpt {
+  margin: 4px 0 0;
+}
+
+.review-piece-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.review-change-more {
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.review-change-more button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--blue);
+  font: inherit;
+  cursor: pointer;
 }
 
 .review-comments {

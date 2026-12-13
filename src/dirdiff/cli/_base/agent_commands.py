@@ -195,12 +195,45 @@ class ThreadPage(Page[ThreadSummary]):
     through_activity_id: int
 
 
-class Excerpt(Wire):
-    side: str
-    start_line: int
+class DiffRow(Wire):
+    kind: Literal["context", "removed", "added"]
+    old_line: int | None
+    new_line: int | None
+    text: str
+
+
+class DiffHunk(Wire):
+    path: str
+    structure: list[str]
+    label: str | None
+    rows: list[DiffRow]
+
+
+class PieceExcerpt(DiffHunk):
+    selected_column: Literal["old", "new"]
     selected_start_line: int
     selected_end_line: int
-    lines: list[str]
+
+
+class PieceView(Wire):
+    side: str
+    note: str | None
+    excerpt: PieceExcerpt
+
+
+class UnpointedFile(Wire):
+    path: str
+    hunks: list[DiffHunk]
+
+
+class Change(Wire):
+    kind: Literal["pieces"]
+    pieces: list[PieceView]
+    unpointed: list[UnpointedFile]
+
+
+class LaterChange(Wire):
+    kind: Literal["later-snapshot"]
 
 
 class Comment(Wire):
@@ -211,6 +244,7 @@ class Comment(Wire):
     revision: int
     created_at: AwareDatetime
     updated_at: AwareDatetime
+    change: Change | LaterChange | None
 
 
 class Thread(Wire):
@@ -219,7 +253,7 @@ class Thread(Wire):
     status: str
     waiting_on: str
     location: Location | None
-    original_excerpt: Excerpt | None
+    original_excerpt: PieceExcerpt | None
     comments: list[Comment]
     page: int
     limit: int
@@ -708,6 +742,34 @@ def show(session: SessionOption, thread_id: str) -> None:
     - `thread_id`: Thread id from `threads`, `news`, or an action result.
     """
 
+    def print_hunk(hunk: DiffHunk, selected: PieceExcerpt | None) -> None:
+        """Print a diff hunk with both line columns; > marks selected rows."""
+        label = "" if hunk.label is None else f" ({hunk.label})"
+        header = " > ".join([hunk.path, *hunk.structure])
+        typer.echo(f"    @ {header}{label}")
+        marks = {"context": " ", "removed": "-", "added": "+"}
+        for row in hunk.rows:
+            number = (
+                None
+                if selected is None
+                else row.old_line
+                if selected.selected_column == "old"
+                else row.new_line
+            )
+            pointed = (
+                selected is not None
+                and number is not None
+                and selected.selected_start_line
+                <= number
+                <= selected.selected_end_line
+            )
+            old = "" if row.old_line is None else str(row.old_line)
+            new = "" if row.new_line is None else str(row.new_line)
+            typer.echo(
+                f"    {'>' if pointed else ' '} {old:>5} {new:>5} "
+                f"{marks[row.kind]} {row.text}"
+            )
+
     state = load_session(session)
     comments: list[Comment] = []
     page = 1
@@ -730,19 +792,12 @@ def show(session: SessionOption, thread_id: str) -> None:
     )
     typer.echo(
         f"Location: {describe_location(result.location)} "
-        f"(as created in snapshot {result.snapshot_id})"
+        f"(in snapshot {result.snapshot_id})"
     )
     excerpt = result.original_excerpt
     if excerpt is not None:
         typer.echo("Excerpt (> marks the selected lines):")
-        for offset, line in enumerate(excerpt.lines):
-            number = excerpt.start_line + offset
-            selected = (
-                excerpt.selected_start_line
-                <= number
-                <= excerpt.selected_end_line
-            )
-            typer.echo(f"{'>' if selected else ' '} {number:5d} {line}")
+        print_hunk(excerpt, excerpt)
     typer.echo(f"Comments ({len(comments)}):")
     for index, comment in enumerate(comments, start=1):
         flags = f", revision {comment.revision}" if comment.revision else ""
@@ -755,6 +810,27 @@ def show(session: SessionOption, thread_id: str) -> None:
             typer.echo("    (deleted)")
             continue
         typer.echo(indent(comment.body, "    "))
+        if isinstance(comment.change, LaterChange):
+            typer.echo(
+                "    Pieces: in a Snapshot later than the one this Thread "
+                "is placed in."
+            )
+        elif comment.change is not None:
+            typer.echo(
+                f"    Pieces ({len(comment.change.pieces)}; > marks the "
+                "pointed lines):"
+            )
+            for piece in comment.change.pieces:
+                if piece.note is not None:
+                    typer.echo(f"    note: {piece.note}")
+                print_hunk(piece.excerpt, piece.excerpt)
+            for unpointed in comment.change.unpointed:
+                typer.echo(
+                    f"    {len(unpointed.hunks)} more piece(s) of this change "
+                    f"in {unpointed.path}, not pointed at:"
+                )
+                for hunk in unpointed.hunks:
+                    print_hunk(hunk, None)
         digests = dict.fromkeys(
             angled or bare
             for angled, bare in _ATTACHMENT_IMAGE.findall(comment.body)
@@ -1059,28 +1135,81 @@ def attach(
 
 @agent_app.command()
 def comment(
-    session: SessionOption, thread_id: str, body_file: BodyFileOption = None
+    session: SessionOption,
+    thread_id: str,
+    body_file: BodyFileOption = None,
+    piece: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--piece",
+            help=(
+                "Point at lines of the session's Snapshot this reply is "
+                "about, as now[:left|:right]:PATH:A-B[:NOTE]; the right side "
+                "unless left is named. Repeatable, in the order shown. The "
+                "Thread's marker moves to the first piece."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Add a Comment to a Thread; it then waits on the other role.
+
+    With `--piece`, the Comment shows each piece as a diff hunk and the
+    Thread's marker moves to the first piece. Pieces name lines of an
+    ordinary text File in the session's Snapshot, which must be the Room's
+    newest: capture again first if the code changed. A Comment with pieces
+    cannot be deleted.
 
     \f
     # Parameters
 
-    - `session`: Existing session file; supplies the role.
+    - `session`: Existing session file; supplies the role and the Snapshot.
     - `thread_id`: Thread to answer.
     - `body_file`: File holding the body, or standard input when omitted.
+    - `piece`: Pieces of the change this reply points at.
+
+    # Failures
+
+    A malformed `--piece`, or a `then:` piece, exits 1.
     """
 
     state = load_session(session)
-    apply_action(
-        state,
-        {
-            "kind": "comment",
-            "thread_id": thread_id,
-            "role": state.role,
-            "body": read_body(body_file),
-        },
-    )
+    action: dict[str, JsonValue] = {
+        "kind": "comment",
+        "thread_id": thread_id,
+        "role": state.role,
+        "body": read_body(body_file),
+    }
+    if piece is not None and len(piece) > 0:
+        pieces: list[JsonValue] = []
+        for text in piece:
+            if text.startswith("then:"):
+                fail(
+                    "then: pieces are not accepted yet: no command shows the "
+                    "line numbers of the texts a piece is compared against."
+                )
+            found = re.fullmatch(
+                r"now(?::(left|right))?:(.+?):(\d+)-(\d+)(?::(.+))?",
+                text,
+                re.DOTALL,
+            )
+            if found is None:
+                fail(
+                    "--piece must look like now:src/a.py:10-12, "
+                    "now:left:src/a.py:10-12 or now:src/a.py:10-12:note, "
+                    f"got {text!r}."
+                )
+            pieces.append(
+                {
+                    "path": found[2],
+                    "side": "right" if found[1] is None else found[1],
+                    "start_line": int(found[3]),
+                    "end_line": int(found[4]),
+                    "note": found[5],
+                }
+            )
+        action["snapshot_id"] = state.snapshot_id
+        action["pieces"] = pieces
+    apply_action(state, action)
 
 
 @agent_app.command()

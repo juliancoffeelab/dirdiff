@@ -48,7 +48,9 @@ __all__ = [
     "PullRequestManifestSelection",
     "RefsManifestSelection",
     "Responses",
-    "ReviewExcerptResponse",
+    "ReviewChangeResponse",
+    "ReviewDiffExcerptResponse",
+    "ReviewLaterChangeResponse",
     "RuntimeConfig",
     "preset_catalog_dirs",
 ]
@@ -350,24 +352,68 @@ class PreparedCapture:
     right_label: str
 
 
-class ReviewExcerptResponse(ApiModel):
-    side: Literal["left", "right"]
-    start_line: int = Field(ge=1)
-    selected_start_line: int = Field(ge=1)
-    selected_end_line: int = Field(ge=1)
-    lines: list[str] = Field(min_length=1)
+class ReviewDiffRowResponse(ApiModel):
+    kind: Literal["context", "removed", "added"]
+    old_line: int | None = Field(ge=1)
+    new_line: int | None = Field(ge=1)
+    text: str
 
     @model_validator(mode="after")
-    def validate_coordinates(self) -> Self:
-        excerpt_end = self.start_line + len(self.lines) - 1
-        if not (
-            self.start_line
-            <= self.selected_start_line
-            <= self.selected_end_line
-            <= excerpt_end
+    def validate_numbers(self) -> Self:
+        if (self.old_line is not None) != (self.kind != "added") or (
+            self.new_line is not None
+        ) != (self.kind != "removed"):
+            raise ValueError("A diff row is numbered in the texts it is in.")
+        return self
+
+
+class ReviewDiffHunkResponse(ApiModel):
+    path: str = Field(min_length=1)
+    structure: list[str]
+    label: str | None = Field(min_length=1)
+    rows: list[ReviewDiffRowResponse] = Field(min_length=1)
+
+
+class ReviewDiffExcerptResponse(ReviewDiffHunkResponse):
+    selected_column: Literal["old", "new"]
+    selected_start_line: int = Field(ge=1)
+    selected_end_line: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> Self:
+        numbers = {
+            row.old_line if self.selected_column == "old" else row.new_line
+            for row in self.rows
+        }
+        if not all(
+            line in numbers
+            for line in range(
+                self.selected_start_line, self.selected_end_line + 1
+            )
         ):
             raise ValueError("Selected review range exceeds its excerpt.")
         return self
+
+
+class ReviewPieceResponse(ApiModel):
+    side: Literal["left", "right"]
+    note: str | None = Field(min_length=1)
+    excerpt: ReviewDiffExcerptResponse
+
+
+class ReviewUnpointedFileResponse(ApiModel):
+    path: str = Field(min_length=1)
+    hunks: list[ReviewDiffHunkResponse] = Field(min_length=1)
+
+
+class ReviewChangeResponse(ApiModel):
+    kind: Literal["pieces"]
+    pieces: list[ReviewPieceResponse] = Field(min_length=1)
+    unpointed: list[ReviewUnpointedFileResponse]
+
+
+class ReviewLaterChangeResponse(ApiModel):
+    kind: Literal["later-snapshot"]
 
 
 class ErrorResponse(ApiModel):

@@ -967,8 +967,10 @@ def test_agent_addresses_a_notebook_cell_bay_in_both_directions(
     # The excerpt is cut from the cell's own text, so it holds the cell source
     # rather than a window of the surrounding `.ipynb` JSON.
     excerpt = body["original_excerpt"]
-    assert excerpt["lines"] == ["a = 1", "b = 22", "c = 3"]
-    assert excerpt["start_line"] == 1
+    assert [
+        row["text"] for row in excerpt["rows"] if row["new_line"] is not None
+    ] == ["a = 1", "b = 22", "c = 3"]
+    assert excerpt["selected_column"] == "new"
     assert excerpt["selected_start_line"] == 2
     assert excerpt["selected_end_line"] == 2
 
@@ -2318,3 +2320,143 @@ def test_structure_after_a_change_names_the_new_snapshot(
     assert again.status_code == 200, again.text
     assert structure.json()["snapshot_id"] != manifest.json()["snapshot_id"]
     assert structure.json()["snapshot_id"] == again.json()["snapshot_id"]
+
+
+def test_capture_reuses_only_the_newest_equal_snapshot(tmp_path: Path) -> None:
+    create_committed_repo(tmp_path, branch="main")
+    client, _project_id = create_repo_client(tmp_path)
+    baseline = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    tab = {"kind": "head", "repo_path": str(tmp_path), "baseline": baseline}
+
+    ids = []
+    for text in ("a\n", "b\n", "a\n", "a\n"):
+        (tmp_path / "alpha.txt").write_text(text, encoding="utf-8")
+        captured = client.post("/api/agent/capture", json={"tab": tab})
+        assert captured.status_code == 200, captured.text
+        ids.append(captured.json()["snapshot_id"])
+
+    # A → B → A makes a third Snapshot; only the repeat reuses it.
+    assert len(set(ids[:3])) == 3
+    assert ids[3] == ids[2]
+
+
+def test_reply_pieces_move_the_marker_and_survive_later_captures(
+    tmp_path: Path,
+) -> None:
+    create_committed_repo(tmp_path, branch="main")
+    source = "def first():\n    return 1\n\n\ndef second():\n    value = 2\n    return value\n"
+    (tmp_path / "code.py").write_text(source, encoding="utf-8")
+    run_git(tmp_path, "add", "code.py")
+    run_git(tmp_path, "commit", "-m", "two functions")
+    client, _project_id = create_repo_client(tmp_path)
+    baseline = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    tab = {"kind": "head", "repo_path": str(tmp_path), "baseline": baseline}
+    profile = client.post(
+        "/api/agent/profile",
+        json={
+            "agent_uuid": "c" * 32,
+            "name": "pieces author",
+            "model": "test-model",
+            "harness": "pytest",
+        },
+    ).json()["profile_id"]
+
+    def capture(text: str) -> str:
+        (tmp_path / "code.py").write_text(text, encoding="utf-8")
+        captured = client.post("/api/agent/capture", json={"tab": tab})
+        assert captured.status_code == 200, captured.text
+        return str(captured.json()["snapshot_id"])
+
+    def act(action: dict[str, JsonValue]) -> tuple[int, str]:
+        response = client.post(
+            "/api/agent/actions",
+            json={"profile_id": profile, "actions": [action]},
+        )
+        return response.status_code, response.text
+
+    def thread_in(snapshot_id: str) -> dict[str, JsonValue]:
+        read = client.get(
+            "/api/review/threads",
+            params={"snapshot_id": snapshot_id, "page": 1, "limit": 20},
+        )
+        assert read.status_code == 200, read.text
+        [thread] = read.json()["threads"]
+        assert isinstance(thread, dict)
+        return thread
+
+    first = capture(source.replace("return 1", "return 10"))
+    status, text = act(
+        {
+            "kind": "create-thread",
+            "snapshot_id": first,
+            "role": "reviewer",
+            "path": "code.py",
+            "side": "right",
+            "bay": {"bay_key": "flatfile", "start_line": 2, "end_line": 2},
+            "body": "first() is wrong",
+        }
+    )
+    assert status == 200, text
+    thread_id = json.loads(text)["results"][0]["thread_id"]
+    fixed = source.replace("return 1", "return 10").replace(
+        "value = 2", "value = 20"
+    )
+    second = capture(fixed)
+    reply: dict[str, JsonValue] = {
+        "kind": "comment",
+        "thread_id": thread_id,
+        "role": "author",
+        "body": "Fixed: second() now.",
+        "pieces": [
+            {
+                "path": "code.py",
+                "side": "right",
+                "start_line": 6,
+                "end_line": 6,
+                "note": "the fix",
+            }
+        ],
+    }
+
+    # Pieces name only the Room's newest Snapshot.
+    status, text = act({**reply, "snapshot_id": first})
+    assert status == 400 and "newest Snapshot" in text
+    status, text = act({**reply, "snapshot_id": second})
+    assert status == 200, text
+    reply_id = json.loads(text)["results"][0]["comment_id"]
+
+    thread = thread_in(second)
+    assert thread["placement"] == {
+        "kind": "region-kept",
+        "range": {"start_line": 6, "end_line": 6},
+    }
+    assert thread["pointed_target"] is None
+
+    status, text = act(
+        {
+            "kind": "delete-comment",
+            "thread_id": thread_id,
+            "comment_id": reply_id,
+        }
+    )
+    assert status == 400 and "cannot be deleted" in text
+
+    # An import above moves second(); the marker follows the piece, not the
+    # origin's line in first().
+    third = capture("import os\n\n\n" + fixed)
+    assert thread_in(third)["placement"] == {
+        "kind": "region-kept",
+        "range": {"start_line": 9, "end_line": 9},
+    }

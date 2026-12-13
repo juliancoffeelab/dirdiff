@@ -20,6 +20,8 @@ from dirdiff.db import (
     RangePlacement,
     ReviewActionInput,
     ReviewActionPayload,
+    ReviewPieceInput,
+    ReviewPieceRecord,
     ReviewProfileRecord,
     ReviewScopePlacement,
     ReviewThreadRecord,
@@ -34,12 +36,15 @@ from dirdiff.db import (
     store_write_lock,
 )
 from dirdiff.engines import DirdiffError
+from dirdiff.formats import FLATFILE_BAY_KEY
 from dirdiff.review._thread.placement import (
     ReviewReadCache,
     build_original_excerpt,
+    build_reply_change,
     derive_room_threads,
     file_pair,
     origin_target_view,
+    plan_pieces,
     plan_thread_creation,
 )
 from dirdiff.review.base import (
@@ -52,6 +57,7 @@ from dirdiff.review.base import (
     BatchReopen,
     BatchResolve,
     ChangeThreadState,
+    CreateReviewThread,
     CreateThread,
     DeleteComment,
     EditComment,
@@ -67,13 +73,14 @@ from dirdiff.review.base import (
     ThreadDiscussionView,
     ThreadLocationSourceView,
     ThreadPlacementView,
+    ThreadPointedTargetView,
     ThreadSummaryView,
     ThreadUpdateView,
     action_timestamp,
     validate_author,
     validate_comment_body,
 )
-from dirdiff.util import Nothing, Ok, Option, Some
+from dirdiff.util import Nothing, Ok, Option, Some, maybe
 
 __all__ = [
     "Thread",
@@ -83,6 +90,13 @@ __all__ = [
     "get_thread",
     "thread_objects",
 ]
+
+
+# Later Snapshots placed the Thread's marker from the reply's pieces.
+_POINTED_REPLY_DELETE = (
+    "A reply that points at pieces cannot be deleted: the Thread's marker "
+    "was placed from them."
+)
 
 
 @dataclass
@@ -260,6 +274,11 @@ def append_review_action(
                 )
             if comment["deleted"]:
                 raise ReviewError("state_conflict", "Comment is deleted.")
+            if kind == "comment-deleted" and any(
+                piece.comment_id == comment_id.hex
+                for piece in database.review_pieces((thread_id.hex,))
+            ):
+                raise ReviewError("forbidden", _POINTED_REPLY_DELETE)
             accepted_revision = comment["revision"]
             if kind == "comment-edited":
                 assert body is not None
@@ -327,6 +346,8 @@ class _ThreadFiles:
     # None only for file-absent placements, whose absence the loading read
     # has already proven.
     selected_file: Optional[SnapshotFileRecord]
+    # The Files the visible pieces point into, by id.
+    piece_files: dict[str, SnapshotFileRecord]
     cache: ReviewReadCache
 
 
@@ -346,6 +367,7 @@ class Thread:
         profiles: dict[int, ReviewProfileRecord],
         files: Optional[_ThreadFiles],
         location_source: ThreadLocationSourceView,
+        pieces: tuple[ReviewPieceRecord, ...],
     ) -> None:
         self.snapshot_id = snapshot_id
         self.thread_id = thread_id
@@ -368,6 +390,13 @@ class Thread:
         # later locating read reuses the same loaded records and cache.
         self._files = files
         self._location_source = location_source
+        # Only pieces of replies this read loaded are visible, so a page held
+        # at an earlier point of the conversation keeps its earlier marker.
+        self._has_pieces = pieces != ()
+        loaded = {action.operation_id for action in actions}
+        self._pieces = tuple(
+            piece for piece in pieces if piece.operation_id in loaded
+        )
 
     def _records(
         self,
@@ -395,14 +424,24 @@ class Thread:
             # it asks for neither: proving its absence would fail, and loading
             # it would offer bytes no read may use.
             if isinstance(placement, FileMissingPlacement):
-                absent_refs = (origin_ref,)
+                # With pieces the placement may come from a piece's File,
+                # which a read cannot name: later replies add pieces. Only
+                # an absence of the origin's File is proved.
+                if not self._has_pieces:
+                    absent_refs = (origin_ref,)
             elif not isinstance(placement, FileUnreadablePlacement):
                 assert not isinstance(placement, ReviewScopePlacement)
                 selected_ids = (placement.snapshot_file_id,)
+            piece_refs = tuple(
+                dict.fromkeys(
+                    (piece.snapshot_id, piece.piece.snapshot_file_id)
+                    for piece in self._pieces
+                )
+            )
             origin_files, selected_files, conflicts, _comparison_files = (
                 self._database.review_thread_files(
                     self.snapshot_id.hex,
-                    (origin_ref,),
+                    tuple(dict.fromkeys((origin_ref, *piece_refs))),
                     selected_ids,
                     absent_refs,
                     (),
@@ -426,23 +465,93 @@ class Thread:
             self._files = _ThreadFiles(
                 origin_file=origin_files[origin_ref],
                 selected_file=selected_file,
+                piece_files={
+                    file_id: origin_files[(snapshot_key, file_id)]
+                    for snapshot_key, file_id in piece_refs
+                },
                 cache=ReviewReadCache(),
             )
         return self._files
 
-    def _placement_view(self) -> ThreadPlacementView:
+    def _latest_pieces(self) -> tuple[ReviewPieceRecord, ...]:
+        if self._pieces == ():
+            return ()
+        latest = self._pieces[-1].operation_id
+        return tuple(
+            piece for piece in self._pieces if piece.operation_id == latest
+        )
+
+    def _placement_view(
+        self,
+    ) -> tuple[ThreadPlacementView, Optional[ThreadPointedTargetView]]:
+        """The marker, and where it lies when that is not the origin's place.
+
+        In the Snapshot of the latest visible reply with pieces, the marker is
+        that reply's first piece; elsewhere it is the stored placement.
+        """
         placement, origin = self._records()
         if isinstance(placement, ReviewScopePlacement):
-            return {"kind": "review-scope"}
+            return {"kind": "review-scope"}, None
         assert not isinstance(origin, ReviewScopePlacement)
         files = self._located_files()
+        origin_pair = file_pair(files.origin_file)
+        origin_bay = (
+            origin.bay_key if isinstance(origin, RangePlacement) else None
+        )
+
+        def pointed(
+            file: SnapshotFileRecord,
+            side: Literal["left", "right"],
+            bay_key: Optional[str],
+        ) -> Optional[ThreadPointedTargetView]:
+            pair = file_pair(file)
+            if (pair, side) == (origin_pair, origin.side) and (
+                bay_key is None or bay_key == origin_bay
+            ):
+                return None
+            # Only a reply's pieces move the marker off its origin.
+            assert self._has_pieces, (
+                "placement left its origin with no pieces to follow"
+            )
+            return {
+                "file": {
+                    "left_path": pair.left_path.get(),
+                    "right_path": pair.right_path.get(),
+                },
+                "side": side,
+                "bay": None if bay_key is None else {"bay_key": bay_key},
+            }
+
+        latest = self._latest_pieces()
+        # A Snapshot older than the Thread shows it at its origin: the change
+        # its pieces point at is not there yet.
+        if (
+            self._location_source["kind"] == "displayed-snapshot"
+            and latest != ()
+            and latest[0].snapshot_id == placement.snapshot_id
+        ):
+            first = latest[0].piece
+            return (
+                {
+                    "kind": "region-kept",
+                    "range": {
+                        "start_line": first.start_line,
+                        "end_line": first.end_line,
+                    },
+                },
+                pointed(
+                    files.piece_files[first.snapshot_file_id],
+                    first.side,
+                    FLATFILE_BAY_KEY,
+                ),
+            )
         if isinstance(placement, FileUnreadablePlacement):
-            return {"kind": "file-unreadable"}
+            return {"kind": "file-unreadable"}, None
         if isinstance(placement, FileMissingPlacement):
             assert files.selected_file is None, (
                 "file_missing placement has an exact Snapshot File"
             )
-            return {"kind": "file-absent"}
+            return {"kind": "file-absent"}, None
         target_file = files.selected_file
         assert target_file is not None, (
             "located placement has no exact Snapshot File"
@@ -450,62 +559,62 @@ class Thread:
         assert target_file.id == placement.snapshot_file_id, (
             "placement references the wrong Snapshot File"
         )
-        # The File pair travels once, on the origin. A placement that named
-        # another File would be read under the origin's paths with nothing
-        # left to contradict it, so the equality is proven here instead.
-        assert file_pair(target_file) == file_pair(files.origin_file), (
-            "placement references the wrong Snapshot File pair"
-        )
-        assert placement.side == origin.side, (
-            "placement selects the side the origin did not"
-        )
         match placement:
             case RangePlacement():
-                # A matched region stays inside the bay it was written in, so
-                # the bay the wire omits here is exactly the origin's.
-                assert isinstance(origin, RangePlacement), (
-                    "a File-level origin never matches a region"
-                )
-                assert placement.bay_key == origin.bay_key, (
-                    "a matched region left its origin's bay"
-                )
-                return {
-                    "kind": (
-                        "region-changed"
-                        if placement.outdated_reason == "region_changed"
-                        else "region-kept"
-                    ),
-                    "range": {
-                        "start_line": placement.start_line,
-                        "end_line": placement.end_line,
+                return (
+                    {
+                        "kind": (
+                            "region-changed"
+                            if placement.outdated_reason == "region_changed"
+                            else "region-kept"
+                        ),
+                        "range": {
+                            "start_line": placement.start_line,
+                            "end_line": placement.end_line,
+                        },
                     },
-                }
+                    pointed(target_file, placement.side, placement.bay_key),
+                )
             case BayStartPlacement():
                 if placement.outdated_reason == "region_not_found":
-                    # Only the region inside the bay was lost, so this landing
-                    # also sits in the origin's own bay.
-                    assert isinstance(origin, RangePlacement), (
-                        "a File-level origin never loses a region"
+                    return (
+                        {"kind": "region-lost"},
+                        pointed(target_file, placement.side, placement.bay_key),
                     )
-                    assert placement.bay_key == origin.bay_key, (
-                        "a region-lost landing left its origin's bay"
-                    )
-                    return {"kind": "region-lost"}
-                return {
-                    "kind": "bay-lost",
-                    "bay": {"bay_key": placement.bay_key},
-                }
+                # A lost bay names its landing bay itself.
+                return (
+                    {
+                        "kind": "bay-lost",
+                        "bay": {"bay_key": placement.bay_key},
+                    },
+                    pointed(target_file, placement.side, None),
+                )
             case FileStartPlacement():
                 if placement.outdated_reason is None:
                     assert isinstance(origin, FileStartPlacement), (
                         "a text origin never rests on its File unchanged"
                     )
-                    return {"kind": "whole-file"}
-                return {"kind": "side-lost"}
+                    return {"kind": "whole-file"}, None
+                return (
+                    {"kind": "side-lost"},
+                    pointed(target_file, placement.side, None),
+                )
             case ReviewScopePlacement():
                 raise AssertionError("handled before File loading")
 
     def discussion(self) -> ThreadDiscussionView:
+        """The Thread with its Comments and their changes.
+
+        The change of a reply made on a Snapshot later than this one is
+        withheld: its diff is against code this Snapshot does not hold.
+        """
+
+        def sides_label(snapshot_key: str) -> str:
+            """Names a Snapshot's own left → right diff by its labels."""
+            meta = self._database.snapshot_meta(self._identity, snapshot_key)
+            assert meta is not None, "a Thread's Snapshot has its labels"
+            return f"{meta.left_label} → {meta.right_label}"
+
         _placement, origin = self._records()
         actions = self._actions()
         state, attention, comments = fold_actions(actions, self._profiles)
@@ -522,9 +631,66 @@ class Thread:
             assert origin_target["kind"] == "text"
             files = self._located_files()
             origin_target["excerpt"] = build_original_excerpt(
-                origin, files.origin_file, files.cache
+                origin,
+                files.origin_file,
+                sides_label(origin.snapshot_id),
+                files.cache,
             )
-        return ThreadDiscussionView(
+        if self._pieces != ():
+            files = self._located_files()
+            comment_by_id = {
+                comment["comment_id"]: comment for comment in comments
+            }
+            replies: dict[str, list[ReviewPieceRecord]] = {}
+            for piece in self._pieces:
+                replies.setdefault(piece.operation_id, []).append(piece)
+            # The earlier Snapshot is the one the Thread was last pointed at:
+            # its origin's, then each reply's with pieces in turn.
+            earlier_key = origin.snapshot_id
+            later = self._database.later_snapshots(self.snapshot_id.hex)
+            for reply in replies.values():
+                current_key = reply[0].snapshot_id
+                if current_key in later:
+                    comment_by_id[reply[0].comment_id]["change"] = {
+                        "kind": "later-snapshot"
+                    }
+                    earlier_key = current_key
+                    continue
+                earlier_files: dict[FilePair, SnapshotFileRecord] = {}
+                if earlier_key != current_key:
+                    pointed_pairs = tuple(
+                        dict.fromkeys(
+                            file_pair(
+                                files.piece_files[piece.piece.snapshot_file_id]
+                            )
+                            for piece in reply
+                        )
+                    )
+                    lookup = self._database.snapshot_files_by_pairs(
+                        self._identity,
+                        snapshot_id=earlier_key,
+                        pairs=tuple(
+                            (pair.left_path.get(), pair.right_path.get())
+                            for pair in pointed_pairs
+                        ),
+                    )
+                    assert Ok.good(lookup), "a Thread's Snapshot is in its Room"
+                    earlier_files = {
+                        FilePair(maybe(left), maybe(right)): file
+                        for (left, right), file in lookup.value.items()
+                    }
+                comment_by_id[reply[0].comment_id]["change"] = (
+                    build_reply_change(
+                        tuple(reply),
+                        files=files.piece_files,
+                        earlier_files=earlier_files,
+                        label=sides_label(current_key),
+                        cache=files.cache,
+                    )
+                )
+                earlier_key = current_key
+        placement, pointed_target = self._placement_view()
+        view = ThreadDiscussionView(
             thread_id=self.thread_id.hex,
             snapshot_id=self.snapshot_id.hex,
             created_at=datetime.fromisoformat(actions[0].created_at),
@@ -532,10 +698,13 @@ class Thread:
             attention=attention,
             discussion_revision=len(actions) - 1,
             origin_target=origin_target,
-            placement=self._placement_view(),
+            placement=placement,
             location_source=self._location_source,
             comments=comments,
         )
+        if pointed_target is not None:
+            view["pointed_target"] = pointed_target
+        return view
 
     def summary(self) -> ThreadSummaryView:
         actions = self._actions()
@@ -549,16 +718,20 @@ class Thread:
             origin_target = origin_target_view(
                 origin, self._located_files().origin_file
             )
-        return ThreadSummaryView(
+        placement, pointed_target = self._placement_view()
+        view = ThreadSummaryView(
             thread_id=self.thread_id.hex,
             state=state,
             attention=attention,
             origin_target=origin_target,
-            placement=self._placement_view(),
+            placement=placement,
             first_comment=comments[0],
             latest_comment=comments[-1],
             comment_count=len(comments),
         )
+        if pointed_target is not None:
+            view["pointed_target"] = pointed_target
+        return view
 
     def _append(
         self,
@@ -803,10 +976,27 @@ def _bind_threads(
     assert len(profiles) == len(data.profiles), (
         "review read contains duplicate Profiles"
     )
+    loaded_operations = {record.action.operation_id for record in data.actions}
+    pieces_by_thread: dict[str, list[ReviewPieceRecord]] = {}
+    for piece in database.review_pieces(tuple(origin_locations)):
+        pieces_by_thread.setdefault(piece.thread_id, []).append(piece)
+    piece_refs = tuple(
+        dict.fromkeys(
+            (piece.snapshot_id, piece.piece.snapshot_file_id)
+            for thread_pieces in pieces_by_thread.values()
+            for piece in thread_pieces
+            if piece.operation_id in loaded_operations
+        )
+    )
     origin_refs = tuple(
         dict.fromkeys(
-            (origin.snapshot_id, origin.snapshot_file_id)
-            for origin in origin_locations.values()
+            (
+                *(
+                    (origin.snapshot_id, origin.snapshot_file_id)
+                    for origin in origin_locations.values()
+                ),
+                *piece_refs,
+            )
         )
     )
     displayed_thread_ids = {
@@ -834,6 +1024,8 @@ def _bind_threads(
             for record in data.threads
             if record.placement.thread_id in displayed_thread_ids
             and isinstance(record.placement, FileMissingPlacement)
+            # As in `Thread._located_files`.
+            and record.placement.thread_id not in pieces_by_thread
         )
     )
     comparison_origin_refs = tuple(
@@ -875,6 +1067,7 @@ def _bind_threads(
                     profiles=profiles,
                     files=None,
                     location_source={"kind": "displayed-snapshot"},
+                    pieces=(),
                 )
             )
             continue
@@ -928,9 +1121,14 @@ def _bind_threads(
                 files=_ThreadFiles(
                     origin_file=origin_file,
                     selected_file=selected_file,
+                    piece_files={
+                        file_id: origin_files[(snapshot_key, file_id)]
+                        for snapshot_key, file_id in piece_refs
+                    },
                     cache=cache,
                 ),
                 location_source=location_source,
+                pieces=tuple(pieces_by_thread.get(origin.thread_id, ())),
             )
         )
     return tuple(threads)
@@ -975,6 +1173,7 @@ def get_thread(
         profiles=profiles,
         files=None,
         location_source={"kind": "displayed-snapshot"},
+        pieces=database.review_pieces((thread_id.hex,)),
     )
 
 
@@ -1040,9 +1239,11 @@ def create_thread(
             files=_ThreadFiles(
                 origin_file=created_file,
                 selected_file=created_file,
+                piece_files={},
                 cache=cache,
             ),
             location_source={"kind": "displayed-snapshot"},
+            pieces=(),
         )
 
 
@@ -1116,19 +1317,33 @@ def apply_review_batch(
             profile.id: profile for profile in history_profiles
         } | known_profiles
 
-        creation_pairs: dict[str, dict[FilePair, None]] = {}
+        target_pairs: dict[str, dict[FilePair, None]] = {}
         review_snapshots: set[str] = set()
+        newest_snapshot = database.newest_snapshot(identity)
         for item in batch:
+            if isinstance(item, BatchComment) and item.pieces is not None:
+                snapshot_key = item.pieces.snapshot_id.hex
+                if (
+                    newest_snapshot is None
+                    or newest_snapshot[0] != snapshot_key
+                ):
+                    raise ReviewError(
+                        "state_conflict",
+                        "Pieces are accepted only on the Room's newest "
+                        "Snapshot; capture again and point into it.",
+                    )
+                for piece in item.pieces.pieces:
+                    target_pairs.setdefault(snapshot_key, {})[piece.file] = None
             if not isinstance(item, BatchCreate):
                 continue
             if isinstance(item.command, CreateThread):
-                creation_pairs.setdefault(item.snapshot_id.hex, {})[
+                target_pairs.setdefault(item.snapshot_id.hex, {})[
                     item.command.target.file
                 ] = None
             else:
                 review_snapshots.add(item.snapshot_id.hex)
         files_by_pair: dict[tuple[str, FilePair], SnapshotFileRecord] = {}
-        for snapshot_key, pairs in creation_pairs.items():
+        for snapshot_key, pairs in target_pairs.items():
             lookup = database.snapshot_files_by_pairs(
                 identity,
                 snapshot_id=snapshot_key,
@@ -1163,6 +1378,23 @@ def apply_review_batch(
             )
             for thread_key, history in histories.items()
         }
+        review_scoped = {
+            thread_key
+            for thread_key, history in histories.items()
+            if isinstance(history.origin.placement, ReviewScopePlacement)
+        } | {
+            item.command.thread_id.hex
+            for item in batch
+            if isinstance(item, BatchCreate)
+            and isinstance(item.command, CreateReviewThread)
+        }
+        stored_pieces = database.review_pieces(addressed)
+        pointed_comments = {piece.comment_id for piece in stored_pieces}
+        # Thread key -> the Snapshot of its latest reply with pieces.
+        pointed_in = {
+            piece.thread_id: piece.snapshot_id for piece in stored_pieces
+        }
+        pieces: list[tuple[str, ReviewPieceInput]] = []
 
         # After a Comment, creation or reopen in `role` the Thread waits on the
         # other role.
@@ -1255,6 +1487,43 @@ def apply_review_batch(
                     AuthoredComment(comment_id.hex, item.command.body),
                 )
                 next_attention = waits_after(item.role)
+                if item.pieces is not None:
+                    if thread_key in review_scoped:
+                        raise ReviewError(
+                            "invalid_target",
+                            "A review-scoped Thread has no marker for "
+                            "pieces to move.",
+                        )
+                    pieces_key = item.pieces.snapshot_id.hex
+                    if (
+                        pointed_in.get(thread_key, origin_snapshot)
+                        == pieces_key
+                    ):
+                        raise ReviewError(
+                            "state_conflict",
+                            "This Thread was last pointed at in the same "
+                            "Snapshot, so there is no change to point at. "
+                            "Capture after your change; a Tab that shows "
+                            "only commits needs the commit first.",
+                        )
+                    pointed_in[thread_key] = pieces_key
+                    pieces.extend(
+                        (item.command.operation_id.hex, planned)
+                        for planned in plan_pieces(
+                            thread_id=thread_key,
+                            pieces=item.pieces.pieces,
+                            snapshot_id=pieces_key,
+                            files_by_pair={
+                                pair: file
+                                for (snapshot_key, pair), file in (
+                                    files_by_pair.items()
+                                )
+                                if snapshot_key == pieces_key
+                            },
+                            cache=cache,
+                        )
+                    )
+                    pointed_comments.add(comment_id.hex)
             elif isinstance(item, (BatchResolve, BatchReopen)):
                 if isinstance(item, BatchResolve):
                     if state != "open":
@@ -1312,6 +1581,8 @@ def apply_review_batch(
                         target["revision"],
                     )
                 else:
+                    if comment_id.hex in pointed_comments:
+                        raise ReviewError("forbidden", _POINTED_REPLY_DELETE)
                     payload = CommentDeletedAction(
                         comment_id.hex, target["revision"]
                     )
@@ -1340,7 +1611,7 @@ def apply_review_batch(
         # Every item validated above; one transaction writes them all, so a
         # failure earlier leaves nothing written.
         activity_ids = database.apply_review_batch(
-            tuple(placements), tuple(records)
+            tuple(placements), tuple(records), tuple(pieces)
         )
         return tuple(
             ReviewBatchResult(

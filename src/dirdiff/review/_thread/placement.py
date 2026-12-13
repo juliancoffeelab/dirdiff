@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import hashlib
 import importlib
 import json
@@ -22,6 +23,8 @@ from dirdiff.db import (
     Placement,
     RangePlacement,
     ReviewActionInput,
+    ReviewPieceInput,
+    ReviewPieceRecord,
     ReviewScopePlacement,
     ReviewThreadRecord,
     RoomIdentity,
@@ -31,6 +34,7 @@ from dirdiff.db import (
     SnapshotSymlinkFileSideRecord,
 )
 from dirdiff.formats import (
+    FLATFILE_BAY_KEY,
     BayContext,
     Composer,
     MediaSide,
@@ -42,10 +46,17 @@ from dirdiff.review.base import (
     CreateThread,
     FilePair,
     LineRange,
+    Piece,
+    ReviewChangeView,
+    ReviewDiffHunkView,
+    ReviewDiffRowView,
     ReviewError,
     ReviewExcerptView,
     ReviewFilePairView,
     ReviewOriginView,
+    ReviewPieceView,
+    ReviewUnpointedFileView,
+    TextTarget,
     validate_comment_body,
 )
 from dirdiff.util import Nothing, Option, Some
@@ -53,9 +64,11 @@ from dirdiff.util import Nothing, Option, Some
 __all__ = [
     "ReviewReadCache",
     "build_original_excerpt",
+    "build_reply_change",
     "derive_room_threads",
     "file_pair",
     "origin_target_view",
+    "plan_pieces",
     "plan_thread_creation",
 ]
 
@@ -644,44 +657,297 @@ def origin_target_view(
     }
 
 
+def _file_diff(
+    old_text: str, new_text: str
+) -> tuple[list[ReviewDiffRowView], list[tuple[int, int]]]:
+    """Rows of a whole-text line diff, and each hunk's inclusive row span.
+
+    Hunks are what `get_grouped_opcodes(3)` groups: changed rows with up to
+    three context rows each side, joined when fewer than seven separate them.
+    """
+    old_lines = old_text.splitlines()
+    new_lines = new_text.splitlines()
+    rows: list[ReviewDiffRowView] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, old_lines, new_lines, autojunk=False
+    ).get_opcodes():
+        if tag == "equal":
+            rows.extend(
+                {
+                    "kind": "context",
+                    "old_line": i1 + offset + 1,
+                    "new_line": j1 + offset + 1,
+                    "text": new_lines[j1 + offset],
+                }
+                for offset in range(i2 - i1)
+            )
+            continue
+        rows.extend(
+            {
+                "kind": "removed",
+                "old_line": index + 1,
+                "new_line": None,
+                "text": old_lines[index],
+            }
+            for index in range(i1, i2)
+        )
+        rows.extend(
+            {
+                "kind": "added",
+                "old_line": None,
+                "new_line": index + 1,
+                "text": new_lines[index],
+            }
+            for index in range(j1, j2)
+        )
+    changed = [
+        index for index, row in enumerate(rows) if row["kind"] != "context"
+    ]
+    spans: list[tuple[int, int]] = []
+    for index in changed:
+        if spans != [] and index - spans[-1][1] <= 7:
+            spans[-1] = (spans[-1][0], index)
+        else:
+            spans.append((index, index))
+    return rows, [
+        (max(0, first - 3), min(len(rows) - 1, last + 3))
+        for first, last in spans
+    ]
+
+
+def _structure(hint: str, text: str, start: int, end: int) -> list[str]:
+    """The names of the smallest structure holding the lines, outermost
+    first."""
+    containing = [
+        region
+        for region in _regions_for_source(hint, text)
+        if region.start_line <= start and region.end_line >= end
+    ]
+    return (
+        []
+        if containing == []
+        else [
+            segment.name
+            for segment in min(
+                containing,
+                key=lambda region: region.end_byte - region.start_byte,
+            ).segments
+            if segment.name is not None
+        ]
+    )
+
+
+def _excerpt(
+    rows: list[ReviewDiffRowView],
+    *,
+    column: Literal["old", "new"],
+    selected: LineRange,
+    path: str,
+    structure: list[str],
+    label: Optional[str],
+) -> tuple[ReviewExcerptView, tuple[int, int]]:
+    """The selection with three context lines each side, and its row span.
+
+    Rows absent from `column` that sit between included rows are kept, so a
+    removed line inside the window stays visible.
+    """
+    key: Literal["old_line", "new_line"] = (
+        "old_line" if column == "old" else "new_line"
+    )
+    included = [
+        index
+        for index, row in enumerate(rows)
+        if (number := row[key]) is not None
+        and selected.start_line - 3 <= number <= selected.end_line + 3
+    ]
+    assert included != [], "a validated selection has rows in its column"
+    first, last = included[0], included[-1]
+    return (
+        {
+            "path": path,
+            "structure": structure,
+            "label": label,
+            "rows": rows[first : last + 1],
+            "selected_column": column,
+            "selected_start_line": selected.start_line,
+            "selected_end_line": selected.end_line,
+        },
+        (first, last),
+    )
+
+
 def build_original_excerpt(
     origin: RangePlacement,
     origin_file: SnapshotFileRecord,
+    label: str,
     cache: ReviewReadCache,
 ) -> ReviewExcerptView:
-    selected_start = origin.start_line
-    selected_end = origin.end_line
-    # An excerpt is the origin bay's own text, never an alignment of two
-    # sides, so no diff engine takes part in building one. `bays()` is the
-    # engine-free entry point, reading decoded text without a renderer.
+    """The origin's lines in its Snapshot's own left → right diff."""
+    # The origin bay's two sides are the Snapshot's own text, so no diff
+    # engine takes part; `bays()` reads decoded text without a renderer.
     origin_bay = _selected_bay(
         origin_file,
         side=origin.side,
         bay_key=origin.bay_key,
         cache=cache,
     )
-    # `_selected_bay` above required this bay to carry the selected side, so
-    # the text is present. The unselected side is not read: an excerpt is one
-    # side's own text.
     selected_text = origin_bay.text_for(origin.side)
     assert selected_text is not None, (
         "_selected_bay accepted a bay absent on the selected side."
     )
-    selected_lines = selected_text.splitlines()
-    if selected_end > len(selected_lines):
+    if origin.end_line > len(selected_text.splitlines()):
         raise ReviewError(
             "invalid_target",
             "Review range exceeds the selected original text.",
         )
-    excerpt_start = max(1, selected_start - 3)
-    excerpt_end = min(len(selected_lines), selected_end + 3)
-    return {
-        "side": origin.side,
-        "start_line": excerpt_start,
-        "selected_start_line": selected_start,
-        "selected_end_line": selected_end,
-        "lines": selected_lines[excerpt_start - 1 : excerpt_end],
-    }
+    rows, _hunks = _file_diff(
+        origin_bay.left_text or "", origin_bay.right_text or ""
+    )
+    path = _path_hint(origin_file, origin.side)
+    selected = LineRange(origin.start_line, origin.end_line)
+    excerpt, _span = _excerpt(
+        rows,
+        column="old" if origin.side == "left" else "new",
+        selected=selected,
+        path=path,
+        structure=_structure(
+            origin_bay.hint_for(origin.side) or path,
+            selected_text,
+            selected.start_line,
+            selected.end_line,
+        ),
+        label=label,
+    )
+    return excerpt
+
+
+def build_reply_change(
+    pieces: tuple[ReviewPieceRecord, ...],
+    *,
+    files: dict[str, SnapshotFileRecord],
+    earlier_files: dict[FilePair, SnapshotFileRecord],
+    label: str,
+    cache: ReviewReadCache,
+) -> ReviewChangeView:
+    """Diff each piece of one reply, and list the hunks no piece touches.
+
+    `files` holds the reply's Snapshot Files by id. A File the earlier
+    Snapshot stored with text on the piece's side is diffed earlier →
+    current; any other is diffed as the current Snapshot's own left → right,
+    under `label`. `earlier_files` is empty when the earlier Snapshot is the
+    reply's own.
+    """
+
+    @dataclass
+    class Diff:
+        path: str
+        old_text: str
+        new_text: str
+        label: Optional[str]
+        rows: list[ReviewDiffRowView]
+        hunks: list[tuple[int, int]]
+        pointed: list[tuple[int, int]] = field(default_factory=list)
+
+    # A File diffed as its own left → right has one diff for both sides.
+    diffs: dict[tuple[str, Optional[Literal["left", "right"]]], Diff] = {}
+    piece_views: list[ReviewPieceView] = []
+    for record in pieces:
+        piece = record.piece
+        file = files[piece.snapshot_file_id]
+        bay = _composed_bays(file, cache)[FLATFILE_BAY_KEY]
+        current_text = bay.text_for(piece.side)
+        assert current_text is not None, "a stored piece points at text"
+        path = _path_hint(file, piece.side)
+        earlier = earlier_files.get(file_pair(file))
+        earlier_bay = (
+            None
+            if earlier is None or earlier.error is not None
+            else _composed_bays(earlier, cache).get(FLATFILE_BAY_KEY)
+        )
+        earlier_text = (
+            None
+            if earlier_bay is None or earlier_bay.kind != "text"
+            else earlier_bay.text_for(piece.side)
+        )
+        key = (file.id, None if earlier_text is None else piece.side)
+        if key not in diffs:
+            if earlier_text is not None:
+                diffs[key] = Diff(
+                    path,
+                    earlier_text,
+                    current_text,
+                    None,
+                    *_file_diff(earlier_text, current_text),
+                )
+            else:
+                left_text, right_text = (
+                    bay.left_text or "",
+                    bay.right_text or "",
+                )
+                diffs[key] = Diff(
+                    path,
+                    left_text,
+                    right_text,
+                    label,
+                    *_file_diff(left_text, right_text),
+                )
+        diff = diffs[key]
+        selected = LineRange(piece.start_line, piece.end_line)
+        excerpt, span = _excerpt(
+            diff.rows,
+            column=(
+                "old"
+                if earlier_text is None and piece.side == "left"
+                else "new"
+            ),
+            selected=selected,
+            path=path,
+            structure=_structure(
+                path, current_text, piece.start_line, piece.end_line
+            ),
+            label=diff.label,
+        )
+        diff.pointed.append(span)
+        piece_views.append(
+            {"side": piece.side, "note": piece.note, "excerpt": excerpt}
+        )
+    unpointed: list[ReviewUnpointedFileView] = []
+    for diff in diffs.values():
+        hunk_views: list[ReviewDiffHunkView] = []
+        for first, last in diff.hunks:
+            if any(
+                start <= index <= end
+                for index in range(first, last + 1)
+                if diff.rows[index]["kind"] != "context"
+                for start, end in diff.pointed
+            ):
+                continue
+            rows = diff.rows[first : last + 1]
+            new_numbers = [
+                row["new_line"] for row in rows if row["new_line"] is not None
+            ]
+            old_numbers = [
+                row["old_line"] for row in rows if row["old_line"] is not None
+            ]
+            # Named from the new text, unless the hunk has no line there.
+            text, numbers = (
+                (diff.new_text, new_numbers)
+                if new_numbers != []
+                else (diff.old_text, old_numbers)
+            )
+            hunk_views.append(
+                {
+                    "path": diff.path,
+                    "structure": _structure(
+                        diff.path, text, min(numbers), max(numbers)
+                    ),
+                    "label": diff.label,
+                    "rows": rows,
+                }
+            )
+        if hunk_views != []:
+            unpointed.append({"path": diff.path, "hunks": hunk_views})
+    return {"kind": "pieces", "pieces": piece_views, "unpointed": unpointed}
 
 
 def derive_room_threads(
@@ -721,6 +987,19 @@ def derive_room_threads(
             "invalid discussion origin"
         )
         origin_refs_list.append((origin.snapshot_id, origin.snapshot_file_id))
+    # A Thread whose replies pointed at pieces is placed from the first piece
+    # of the latest such reply instead of from its origin.
+    latest_first_pieces: dict[str, ReviewPieceRecord] = {}
+    for piece_record in database.review_pieces(tuple(origins)):
+        if piece_record.piece.position == 0:
+            latest_first_pieces[piece_record.thread_id] = piece_record
+    for piece_record in latest_first_pieces.values():
+        assert piece_record.snapshot_id != target_snapshot.id, (
+            "pieces lie in a Snapshot published before the target"
+        )
+        origin_refs_list.append(
+            (piece_record.snapshot_id, piece_record.piece.snapshot_file_id)
+        )
     origin_refs = tuple(dict.fromkeys(origin_refs_list))
     origin_files, _selected_files, _conflicts, _comparison_files = (
         database.review_thread_files(
@@ -746,10 +1025,29 @@ def derive_room_threads(
         )
         # Derivation is the only reader of private coordinates, so this is the
         # one place that decodes them; reads never pay for it.
+        latest_piece = latest_first_pieces.get(origin.thread_id)
+        if latest_piece is not None:
+            piece = latest_piece.piece
+            assert piece.private_locator is not None, (
+                "a first piece keeps region coordinates"
+            )
+            origin = RangePlacement(
+                thread_id=origin.thread_id,
+                snapshot_id=latest_piece.snapshot_id,
+                snapshot_file_id=piece.snapshot_file_id,
+                bay_key=FLATFILE_BAY_KEY,
+                side=piece.side,
+                start_line=piece.start_line,
+                end_line=piece.end_line,
+                outdated_reason=None,
+            )
+            private_locator: Optional[bytes] = piece.private_locator
+        else:
+            private_locator = record.private_locator
         locator = (
             None
-            if record.private_locator is None
-            else _locator_of(record.private_locator, side=origin.side)
+            if private_locator is None
+            else _locator_of(private_locator, side=origin.side)
         )
         origin_file = origin_files[
             (origin.snapshot_id, origin.snapshot_file_id)
@@ -803,7 +1101,8 @@ def derive_room_threads(
 
 
 def _origin_record(
-    command: CreateThread,
+    thread_id: str,
+    target: TextTarget,
     snapshot_id: str,
     file: SnapshotFileRecord,
     cache: ReviewReadCache,
@@ -841,25 +1140,23 @@ def _origin_record(
     # rejects an ordinary target against a notebook and any stale key alike.
     selected = _selected_bay(
         file,
-        side=command.target.side,
-        bay_key=command.target.bay_key,
+        side=target.side,
+        bay_key=target.bay_key,
         cache=cache,
     )
     # An image bay exposes exactly one pseudo-line, so `1..1` is the only
     # coordinate that describes anything in it. The kind comes from
     # composition, so this rejects a stale line range against a File that used
     # to be text rather than trusting the range the client sent.
-    if selected.kind != "text" and command.target.range != LineRange(1, 1):
+    if selected.kind != "text" and target.range != LineRange(1, 1):
         raise ReviewError(
             "invalid_target",
             "A non-text bay accepts only the single line 1 to 1.",
         )
-    text = selected.text_for(command.target.side)
+    text = selected.text_for(target.side)
     assert text is not None, "selected bay text was already required"
-    path = selected.hint_for(command.target.side) or _path_hint(
-        file, command.target.side
-    )
-    region = origin_region(path, text, command.target.range)
+    path = selected.hint_for(target.side) or _path_hint(file, target.side)
+    region = origin_region(path, text, target.range)
     locator = _Locator(
         region_hash=hashlib.sha256(
             region.source[region.start_byte : region.end_byte]
@@ -870,13 +1167,13 @@ def _origin_record(
     )
     return (
         RangePlacement(
-            thread_id=command.thread_id.hex,
+            thread_id=thread_id,
             snapshot_id=snapshot_id,
             snapshot_file_id=file.id,
-            bay_key=command.target.bay_key,
-            side=command.target.side,
-            start_line=command.target.range.start_line,
-            end_line=command.target.range.end_line,
+            bay_key=target.bay_key,
+            side=target.side,
+            start_line=target.range.start_line,
+            end_line=target.range.end_line,
             outdated_reason=None,
         ),
         locator,
@@ -901,8 +1198,9 @@ def plan_thread_creation(
         )
     validate_comment_body(command.body)
     profile_id = command.author.profile_id
-    origin, locator = _origin_record(command, snapshot_id, target_file, cache)
-    build_original_excerpt(origin, target_file, cache)
+    origin, locator = _origin_record(
+        command.thread_id.hex, command.target, snapshot_id, target_file, cache
+    )
     return (
         (_record_of(origin, is_origin=True, locator=locator),),
         ReviewActionInput(
@@ -920,3 +1218,64 @@ def plan_thread_creation(
             ),
         ),
     )
+
+
+def plan_pieces(
+    *,
+    thread_id: str,
+    pieces: tuple[Piece, ...],
+    snapshot_id: str,
+    files_by_pair: dict[FilePair, SnapshotFileRecord],
+    cache: ReviewReadCache,
+) -> tuple[ReviewPieceInput, ...]:
+    planned: list[ReviewPieceInput] = []
+    for position, piece in enumerate(pieces):
+        target_file = files_by_pair.get(piece.file)
+        shown_path = (
+            piece.file.left_path
+            if piece.side == "left"
+            else piece.file.right_path
+        ).must()
+        if target_file is None:
+            raise ReviewError(
+                "invalid_target",
+                f"Piece File is absent from the Snapshot: {shown_path}",
+            )
+        if target_file.error is not None:
+            raise ReviewError("invalid_target", target_file.error)
+        bays = _composed_bays(target_file, cache)
+        flatfile = bays.get(FLATFILE_BAY_KEY)
+        if (
+            len(bays) != 1
+            or flatfile is None
+            or flatfile.kind != "text"
+            or flatfile.text_for(piece.side) is None
+        ):
+            raise ReviewError(
+                "invalid_target",
+                f"A piece points only into an ordinary text File: {shown_path}",
+            )
+        target = TextTarget(
+            piece.file, FLATFILE_BAY_KEY, piece.side, piece.range
+        )
+        # The first piece keeps region coordinates, as a Thread origin does;
+        # `_origin_record` also refuses a range beyond the text.
+        _placement, locator = _origin_record(
+            thread_id, target, snapshot_id, target_file, cache
+        )
+        planned.append(
+            ReviewPieceInput(
+                position=position,
+                snapshot_file_id=target_file.id,
+                side=piece.side,
+                start_line=piece.range.start_line,
+                end_line=piece.range.end_line,
+                note=piece.note,
+                private_locator=(
+                    _locator_bytes(locator, side=piece.side)
+                    if position == 0
+                    else None
+                ),
+            )
+        )
+    return tuple(planned)

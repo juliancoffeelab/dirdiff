@@ -26,21 +26,29 @@ __all__ = [
     "EditComment",
     "FilePair",
     "LineRange",
+    "Piece",
+    "PointedPieces",
     "ProfileAuthor",
     "ReviewBatchAction",
     "ReviewBatchResult",
+    "ReviewChangeView",
     "ReviewCommentView",
+    "ReviewDiffHunkView",
+    "ReviewDiffRowView",
     "ReviewError",
     "ReviewErrorCode",
     "ReviewExcerptView",
     "ReviewFilePairView",
     "ReviewOriginView",
+    "ReviewPieceView",
     "ReviewProfileView",
     "ReviewRole",
+    "ReviewUnpointedFileView",
     "TextTarget",
     "ThreadDiscussionView",
     "ThreadLocationSourceView",
     "ThreadPlacementView",
+    "ThreadPointedTargetView",
     "ThreadSummaryView",
     "ThreadUpdateView",
     "action_timestamp",
@@ -196,10 +204,39 @@ class BatchCreate:
 
 
 @dataclass(frozen=True)
+class Piece:
+    file: FilePair
+    side: Literal["left", "right"]
+    range: LineRange
+    note: Optional[str]
+
+    def __post_init__(self) -> None:
+        if self.side == "left" and not Some.present(self.file.left_path):
+            raise ValueError("The selected left side is absent.")
+        if self.side == "right" and not Some.present(self.file.right_path):
+            raise ValueError("The selected right side is absent.")
+        if self.note is not None and self.note.strip() == "":
+            raise ValueError("A piece note cannot be blank.")
+
+
+@dataclass(frozen=True)
+class PointedPieces:
+    # The Snapshot every piece points into; accepted only while it is the
+    # Room's newest.
+    snapshot_id: UUID
+    pieces: tuple[Piece, ...]
+
+    def __post_init__(self) -> None:
+        if self.pieces == ():
+            raise ValueError("Pointed pieces cannot be empty.")
+
+
+@dataclass(frozen=True)
 class BatchComment:
     thread_id: UUID
     command: AddComment
     role: ReviewRole
+    pieces: Optional[PointedPieces] = None
 
 
 @dataclass(frozen=True)
@@ -266,6 +303,57 @@ class ReviewProfileView(TypedDict):
     harness: Optional[str]
 
 
+class ReviewDiffRowView(TypedDict):
+    kind: Literal["context", "removed", "added"]
+    # One-based numbers in the diff's old and new text; None on the side a
+    # removed or added row does not exist in.
+    old_line: Optional[int]
+    new_line: Optional[int]
+    text: str
+
+
+class ReviewDiffHunkView(TypedDict):
+    path: str
+    # Names of the code structures around the lines, outermost first.
+    structure: list[str]
+    # Names the Snapshot's two sides when the rows are its own left → right
+    # diff; None when they diff an earlier Snapshot against a later one.
+    label: Optional[str]
+    rows: list[ReviewDiffRowView]
+
+
+class ReviewExcerptView(ReviewDiffHunkView):
+    # The diff column the selected lines are numbered in.
+    selected_column: Literal["old", "new"]
+    selected_start_line: int
+    selected_end_line: int
+
+
+class ReviewPieceView(TypedDict):
+    side: Literal["left", "right"]
+    note: Optional[str]
+    excerpt: ReviewExcerptView
+
+
+class ReviewUnpointedFileView(TypedDict):
+    path: str
+    hunks: list[ReviewDiffHunkView]
+
+
+class ReviewChangeView(TypedDict):
+    kind: Literal["pieces"]
+    # In the order the reply listed them.
+    pieces: list[ReviewPieceView]
+    # Per pointed File, the hunks of the same diff no piece touches.
+    unpointed: list[ReviewUnpointedFileView]
+
+
+class ReviewLaterChangeView(TypedDict):
+    """A change withheld because its Snapshot is later than the one read."""
+
+    kind: Literal["later-snapshot"]
+
+
 class ReviewCommentView(TypedDict):
     comment_id: str
     sequence: int
@@ -276,6 +364,8 @@ class ReviewCommentView(TypedDict):
     deleted: bool
     created_at: datetime
     updated_at: datetime
+    # Present on discussion reads of a reply that pointed at pieces.
+    change: NotRequired[ReviewChangeView | ReviewLaterChangeView]
 
 
 class ReviewFilePairView(TypedDict):
@@ -290,16 +380,6 @@ class ReviewTextBayView(TypedDict):
 class ReviewLineRangeView(TypedDict):
     start_line: int
     end_line: int
-
-
-class ReviewExcerptView(TypedDict):
-    side: Literal["left", "right"]
-    # Source line number of `lines[0]`; `lines` holds the selection plus up to
-    # three context lines each side, fewer at the Snapshot boundary.
-    start_line: int
-    selected_start_line: int
-    selected_end_line: int
-    lines: list[str]
 
 
 class TextReviewOriginView(TypedDict):
@@ -387,6 +467,16 @@ type ThreadLocationSourceView = (
 )
 
 
+class ThreadPointedTargetView(TypedDict):
+    # Where the marker lies when a reply's pieces moved it off the origin's
+    # File pair, side or bay.
+    file: ReviewFilePairView
+    side: Literal["left", "right"]
+    # None when the placement keeps no bay of its own (`bay-lost` names its
+    # landing bay, `side-lost` has none).
+    bay: Optional[ReviewTextBayView]
+
+
 class ThreadDiscussionView(TypedDict):
     thread_id: str
     snapshot_id: str
@@ -396,6 +486,7 @@ class ThreadDiscussionView(TypedDict):
     discussion_revision: int
     origin_target: ReviewOriginView
     placement: ThreadPlacementView
+    pointed_target: NotRequired[ThreadPointedTargetView]
     location_source: ThreadLocationSourceView
     comments: list[ReviewCommentView]
 
@@ -406,6 +497,7 @@ class ThreadSummaryView(TypedDict):
     attention: Literal["author", "reviewer", "both", "none"]
     origin_target: ReviewOriginView
     placement: ThreadPlacementView
+    pointed_target: NotRequired[ThreadPointedTargetView]
     first_comment: ReviewCommentView
     latest_comment: ReviewCommentView
     comment_count: int

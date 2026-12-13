@@ -45,7 +45,9 @@ from dirdiff.server.base import (
     ClassRoutes,
     ErrorResponse,
     Responses,
-    ReviewExcerptResponse,
+    ReviewChangeResponse,
+    ReviewDiffExcerptResponse,
+    ReviewLaterChangeResponse,
 )
 from dirdiff.util import Some, maybe
 
@@ -171,6 +173,11 @@ class ReviewCommentResponse(ApiModel):
     deleted: bool
     created_at: datetime
     updated_at: datetime
+    # Discussion reads only: the pieces a reply pointed at, drawn as diffs, or
+    # withheld when the reply's Snapshot is later than the one read.
+    change: ReviewChangeResponse | ReviewLaterChangeResponse | None = Field(
+        default=None, discriminator="kind"
+    )
 
     @model_validator(mode="after")
     def validate_tombstone(self) -> Self:
@@ -248,7 +255,13 @@ ThreadLocationSourceResponse = Annotated[
 
 
 class TextReviewOriginResponse(TextReviewTarget):
-    excerpt: ReviewExcerptResponse
+    excerpt: ReviewDiffExcerptResponse
+
+
+class ThreadPointedTargetResponse(ApiModel):
+    file: ReviewFilePairModel
+    side: Literal["left", "right"]
+    bay: ReviewTextBayModel | None
 
 
 class FileStartReviewOriginResponse(ApiModel):
@@ -278,6 +291,8 @@ class ReviewThreadResponse(ApiModel):
     discussion_revision: int = Field(ge=0)
     origin_target: ReviewOriginResponse
     placement: ThreadPlacementResponse
+    # Where the marker lies when a reply's pieces moved it off the origin.
+    pointed_target: ThreadPointedTargetResponse | None = None
     location_source: ThreadLocationSourceResponse
     comments: list[ReviewCommentResponse] = Field(min_length=1)
 
