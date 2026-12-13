@@ -153,6 +153,7 @@ test("Comment Markdown creates no image, raw HTML or unsafe link, and keeps line
         discussion_revision: 0,
         origin_target: { kind: "review" },
         placement: { kind: "review-scope" },
+        pointed_target: null,
         location_source: { kind: "displayed-snapshot" },
         comments: [
           {
@@ -164,6 +165,7 @@ test("Comment Markdown creates no image, raw HTML or unsafe link, and keeps line
             deleted: false,
             created_at: "2026-01-01T00:00:00+00:00",
             updated_at: "2026-01-01T00:00:00+00:00",
+            change: null,
           },
         ],
       }}

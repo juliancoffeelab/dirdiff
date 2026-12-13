@@ -966,12 +966,13 @@ class RoomLord:
         )
 
     def find_thread_room(self, thread_id: UUID) -> tuple[Room, UUID]:
-        origin = self._database.review_thread_origin_snapshot(thread_id.hex)
-        if origin is None:
+        """The Thread's Room and the latest Snapshot the Thread is placed in."""
+        latest = self._database.review_thread_latest_snapshot(thread_id.hex)
+        if latest is None:
             raise ReviewError(
                 "thread_not_found", f"Unknown Thread: {thread_id.hex}"
             )
-        snapshot_id = UUID(hex=origin)
+        snapshot_id = UUID(hex=latest)
         return self.find_room(snapshot_id), snapshot_id
 
 
@@ -1006,10 +1007,11 @@ class _SnapshotStore:
         right_label: str,
         store_tree: bool,
     ) -> UUID:
-        """Capture a Snapshot of the source, or find the equal one. With
-        `store_tree`, the source's tree is stored and recorded on the Snapshot
-        unless it already records one, and a tree that cannot be stored raises
-        `DirdiffError`; without it, no tree is read.
+        """Capture a Snapshot of the source, or reuse the Room's newest one
+        when it is equal. With `store_tree`, the source's tree is stored and
+        recorded on the Snapshot unless it already records one, and a tree
+        that cannot be stored raises `DirdiffError`; without it, no tree is
+        read.
         """
         self._staging_path.mkdir(parents=True, exist_ok=True)
         self._snapshots_path.mkdir(parents=True, exist_ok=True)
@@ -1156,11 +1158,11 @@ class _SnapshotStore:
                         )
             return UUID(hex=snapshot_id)
 
-        retained_id = self._database.snapshot_id_for_content(
-            self._identity, snapshot_hash
-        )
-        if retained_id is not None:
-            return verified_retained_snapshot(retained_id)
+        # Only the newest Snapshot is reused: after a return to an earlier
+        # state the Room's timeline gets a new Snapshot.
+        newest = self._database.newest_snapshot(self._identity)
+        if newest is not None and newest[1] == snapshot_hash:
+            return verified_retained_snapshot(newest[0])
 
         # A new Snapshot needs all data. The source returns observed results or
         # acquires exact listed versions without exposing which operation ran.
@@ -1187,11 +1189,9 @@ class _SnapshotStore:
         acquired_hash = captured_state_hash()
         if acquired_hash != snapshot_hash:
             snapshot_hash = acquired_hash
-            retained_id = self._database.snapshot_id_for_content(
-                self._identity, snapshot_hash
-            )
-            if retained_id is not None:
-                return verified_retained_snapshot(retained_id)
+            newest = self._database.newest_snapshot(self._identity)
+            if newest is not None and newest[1] == snapshot_hash:
+                return verified_retained_snapshot(newest[0])
 
         def substituted_side(
             loaded: FileData,
@@ -1378,11 +1378,8 @@ class _SnapshotStore:
             )
 
             with store_write_lock(self._thread_lock, self._lock_path):
-                visible_id = self._database.snapshot_id_for_content(
-                    self._identity,
-                    snapshot_hash,
-                )
-                if visible_id is None:
+                newest = self._database.newest_snapshot(self._identity)
+                if newest is None or newest[1] != snapshot_hash:
                     published_snapshot = SnapshotRecord(
                         id=snapshot_id.hex,
                         content_hash=snapshot_hash,
@@ -1407,6 +1404,9 @@ class _SnapshotStore:
                         self._database.publish(
                             self._identity,
                             published_snapshot,
+                            created_at=datetime.now(UTC).isoformat(
+                                timespec="microseconds"
+                            ),
                             lazy_reasons=lazy_reasons,
                             review_threads=review_threads,
                         )
@@ -1426,7 +1426,7 @@ class _SnapshotStore:
                     return snapshot_id
             # Outside the lock: an equal Snapshot that lacks its tree takes the
             # lock again to record it.
-            return verified_retained_snapshot(visible_id)
+            return verified_retained_snapshot(newest[0])
         finally:
             if staging_path.exists():
                 shutil.rmtree(staging_path)

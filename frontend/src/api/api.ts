@@ -859,6 +859,88 @@ const ReviewAuthorSchema = z
 
 export type ReviewAuthor = z.infer<typeof ReviewAuthorSchema>;
 
+const ReviewDiffRowSchema = z
+  .strictObject({
+    kind: z.enum(["context", "removed", "added"]),
+    old_line: z.number().int().positive().nullable(),
+    new_line: z.number().int().positive().nullable(),
+    text: z.string(),
+  })
+  .superRefine((row, context) => {
+    if (
+      (row.old_line !== null) !== (row.kind !== "added") ||
+      (row.new_line !== null) !== (row.kind !== "removed")
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "A diff row is numbered in the texts it is in.",
+      });
+    }
+  });
+
+// One hunk of a difflib diff of two stored texts, numbered in both.
+const ReviewDiffHunkShape = {
+  path: z.string().min(1),
+  // Names of the code structures around the lines, outermost first.
+  structure: z.array(z.string()),
+  label: z.string().min(1).nullable(),
+  rows: z.array(ReviewDiffRowSchema).min(1),
+};
+const ReviewDiffHunkSchema = z.strictObject(ReviewDiffHunkShape);
+
+export type ReviewDiffHunk = z.infer<typeof ReviewDiffHunkSchema>;
+
+const ReviewExcerptSchema = z
+  .strictObject({
+    ...ReviewDiffHunkShape,
+    selected_column: z.enum(["old", "new"]),
+    selected_start_line: z.number().int().positive(),
+    selected_end_line: z.number().int().positive(),
+  })
+  .superRefine((excerpt, context) => {
+    const numbers = new Set(
+      excerpt.rows.map((row) =>
+        excerpt.selected_column === "old" ? row.old_line : row.new_line,
+      ),
+    );
+    for (
+      let line = excerpt.selected_start_line;
+      line <= excerpt.selected_end_line;
+      line++
+    ) {
+      if (!numbers.has(line)) {
+        context.addIssue({
+          code: "custom",
+          message: "Selected review range exceeds its excerpt.",
+        });
+        return;
+      }
+    }
+  });
+
+export type ReviewExcerpt = z.infer<typeof ReviewExcerptSchema>;
+
+const ReviewChangeSchema = z.strictObject({
+  kind: z.literal("pieces"),
+  pieces: z
+    .array(
+      z.strictObject({
+        side: z.enum(["left", "right"]),
+        note: z.string().min(1).nullable(),
+        excerpt: ReviewExcerptSchema,
+      }),
+    )
+    .min(1),
+  unpointed: z.array(
+    z.strictObject({
+      path: ReviewFilePathSchema,
+      hunks: z.array(ReviewDiffHunkSchema).min(1),
+    }),
+  ),
+});
+
+export type ReviewChange = z.infer<typeof ReviewChangeSchema>;
+
 const ReviewCommentSchema = z
   .strictObject({
     comment_id: ReviewIdSchema,
@@ -869,6 +951,13 @@ const ReviewCommentSchema = z
     deleted: z.boolean(),
     created_at: z.string().datetime({ offset: true }),
     updated_at: z.string().datetime({ offset: true }),
+    // Withheld when the reply's Snapshot is later than the one on screen.
+    change: z
+      .discriminatedUnion("kind", [
+        ReviewChangeSchema,
+        z.strictObject({ kind: z.literal("later-snapshot") }),
+      ])
+      .nullable(),
   })
   .superRefine((comment, context) => {
     if (comment.deleted !== (comment.body === null)) {
@@ -926,30 +1015,6 @@ const ThreadLocationSourceSchema = z.discriminatedUnion("kind", [
 
 export type ThreadPlacement = z.infer<typeof ThreadPlacementSchema>;
 
-const ReviewExcerptSchema = z
-  .strictObject({
-    side: z.enum(["left", "right"]),
-    start_line: z.number().int().positive(),
-    selected_start_line: z.number().int().positive(),
-    selected_end_line: z.number().int().positive(),
-    lines: z.array(z.string()).min(1),
-  })
-  .superRefine((excerpt, context) => {
-    const endLine = excerpt.start_line + excerpt.lines.length - 1;
-    if (
-      excerpt.selected_start_line < excerpt.start_line ||
-      excerpt.selected_end_line < excerpt.selected_start_line ||
-      excerpt.selected_end_line > endLine
-    ) {
-      context.addIssue({
-        code: "custom",
-        message: "Selected review range exceeds its excerpt.",
-      });
-    }
-  });
-
-export type ReviewExcerpt = z.infer<typeof ReviewExcerptSchema>;
-
 const TextReviewOriginSchema = TextReviewTargetSchema.extend({
   excerpt: ReviewExcerptSchema,
 });
@@ -978,6 +1043,14 @@ const ReviewThreadSchema = z.strictObject({
   discussion_revision: z.number().int().nonnegative(),
   origin_target: ReviewOriginSchema,
   placement: ThreadPlacementSchema,
+  // Where the marker lies when a reply's pieces moved it off the origin.
+  pointed_target: z
+    .strictObject({
+      file: ReviewFilePairSchema,
+      side: z.enum(["left", "right"]),
+      bay: ReviewTextBaySchema.nullable(),
+    })
+    .nullable(),
   location_source: ThreadLocationSourceSchema,
   comments: z
     .array(ReviewCommentSchema)
@@ -1027,31 +1100,37 @@ export function threadPlacementCodePoint(
   thread: ReviewThread,
 ): ThreadCodePoint | null {
   const origin = thread.origin_target;
-  if (origin.kind === "file-start" || origin.kind === "review") {
+  const pointed = thread.pointed_target;
+  if (origin.kind === "review") {
     return null;
   }
+  const target =
+    pointed === null
+      ? {
+          file: origin.file,
+          side: origin.side,
+          bay: origin.kind === "text" ? origin.bay : null,
+        }
+      : pointed;
   const placement = thread.placement;
   switch (placement.kind) {
     case "region-kept":
     case "region-changed":
-      return {
-        file: origin.file,
-        bay: origin.bay,
-        side: origin.side,
-        line: placement.range.start_line,
-      };
     case "region-lost":
-      return {
-        file: origin.file,
-        bay: origin.bay,
-        side: origin.side,
-        line: 1,
-      };
+      return target.bay === null
+        ? null
+        : {
+            file: target.file,
+            bay: target.bay,
+            side: target.side,
+            line:
+              placement.kind === "region-lost" ? 1 : placement.range.start_line,
+          };
     case "bay-lost":
       return {
-        file: origin.file,
+        file: target.file,
         bay: placement.bay,
-        side: origin.side,
+        side: target.side,
         line: 1,
       };
     default:

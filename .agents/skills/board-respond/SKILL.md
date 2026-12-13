@@ -34,7 +34,9 @@ build `SERVER/api/agent/onboard?` plus one of (`project_id` from
 2. A finding that asks for a change authorises that change. Make it,
    `capture`, and answer on that Thread at once, before the next finding.
    Commit when the human requested committing. A fix that lands later is
-   answered the same way, when it lands.
+   answered the same way, when it lands. A `Fixed:` answer names the changed
+   lines with `--piece now:PATH:A-B`, the main one first: the Thread shows
+   them as diffs and its marker moves to the first.
 3. Every answer starts with one word and stays short:
    - `Fixed:` code changed; what the reader will see, where.
    - `Not changed:` you disagree or cannot; what you checked and why.

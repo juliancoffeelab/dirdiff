@@ -23,7 +23,6 @@ from sqlalchemy import (
     func,
     insert,
     literal,
-    literal_column,
     or_,
     select,
     tuple_,
@@ -57,6 +56,8 @@ __all__ = [
     "ReviewActionInput",
     "ReviewActionPayload",
     "ReviewMarkActionRecord",
+    "ReviewPieceInput",
+    "ReviewPieceRecord",
     "ReviewProfileRecord",
     "ReviewScopePlacement",
     "ReviewThreadHistory",
@@ -156,11 +157,6 @@ Index(
 class Snapshot(TableBase):
     __tablename__ = "snapshot"
     __table_args__ = (
-        UniqueConstraint(
-            "room_id",
-            "content_hash",
-            name="uq_snapshot_content",
-        ),
         CheckConstraint(
             (func.length(column("id")) == 32)
             & column("id").op("NOT GLOB")("*[^0-9a-f]*"),
@@ -170,6 +166,10 @@ class Snapshot(TableBase):
             func.length(column("content_hash")) == 32,
             name="ck_snapshot_content_hash",
         ),
+        CheckConstraint(
+            func.length(column("created_at")) > 0,
+            name="ck_snapshot_created_at",
+        ),
     )
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     room_id: Mapped[int] = mapped_column(
@@ -177,6 +177,10 @@ class Snapshot(TableBase):
         nullable=False,
     )
     content_hash: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    # ISO 8601 UTC with microseconds, so text order is time order within a
+    # Room. Snapshots from before this column count one second per row
+    # from 1970-01-01.
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
 
 
 class SnapshotMeta(TableBase):
@@ -574,6 +578,52 @@ Index(
     ReviewAction.snapshot_id,
     ReviewAction.activity_id,
 )
+
+
+class ReviewPiece(TableBase):
+    """A line range a reply points at, in the Snapshot the reply was made on.
+
+    Every piece of one reply lies in one Snapshot, the Room's newest when the
+    reply was accepted.
+    """
+
+    __tablename__ = "review_piece"
+    __table_args__ = (
+        CheckConstraint(
+            (column("position") >= 0)
+            & (column("start_line") >= 1)
+            & (column("end_line") >= column("start_line")),
+            name="ck_review_piece_lines",
+        ),
+        CheckConstraint(
+            column("note").is_(None) | (func.length(column("note")) > 0),
+            name="ck_review_piece_note",
+        ),
+        CheckConstraint(
+            column("private_locator").is_(None) | (column("position") == 0),
+            name="ck_review_piece_locator",
+        ),
+    )
+    operation_id: Mapped[str] = mapped_column(
+        ForeignKey("review_action.operation_id", name="fk_review_piece_action"),
+        primary_key=True,
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    snapshot_file_id: Mapped[str] = mapped_column(
+        ForeignKey("snapshot_file.id", name="fk_review_piece_snapshot_file"),
+        nullable=False,
+    )
+    side: Mapped[Literal["left", "right"]] = mapped_column(
+        String, nullable=False
+    )
+    start_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # The first piece's region coordinates, as a Thread origin keeps them: a
+    # later Snapshot places the Thread's marker from them.
+    private_locator: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary, nullable=True
+    )
 
 
 class Attachment(TableBase):
@@ -1017,6 +1067,40 @@ class ReviewActionRecord:
             "persisted action requires accepted operation facts"
         )
         assert isinstance(self.activity_id, int) and self.activity_id > 0
+
+
+@dataclass(frozen=True)
+class ReviewPieceInput:
+    position: int
+    snapshot_file_id: str
+    side: Literal["left", "right"]
+    start_line: int
+    end_line: int
+    note: Optional[str]
+    private_locator: Optional[bytes]
+
+    def __post_init__(self) -> None:
+        assert self.position >= 0
+        assert isinstance(self.snapshot_file_id, str) and (
+            self.snapshot_file_id != ""
+        )
+        assert self.side in {"left", "right"}
+        assert 1 <= self.start_line <= self.end_line
+        assert self.note is None or self.note.strip() != ""
+        assert self.private_locator is None or self.position == 0, (
+            "only the first piece keeps region coordinates"
+        )
+
+
+@dataclass(frozen=True)
+class ReviewPieceRecord:
+    piece: ReviewPieceInput
+    thread_id: str
+    operation_id: str
+    # The Comment the reply authored, and the Snapshot its pieces lie in.
+    comment_id: str
+    snapshot_id: str
+    activity_id: int
 
 
 @dataclass(frozen=True)
@@ -1547,27 +1631,28 @@ class RoomStore:
                 ).all()
             )
 
-    def snapshot_id_for_content(
-        self,
-        identity: RoomIdentity,
-        content_hash: bytes,
-    ) -> Optional[str]:
+    def newest_snapshot(
+        self, identity: RoomIdentity
+    ) -> Optional[tuple[str, bytes]]:
+        """The id and content hash of the Room's latest published Snapshot."""
         mark_clause = (
             Room.mark_id.is_(None)
             if identity.mark_id is None
             else Room.mark_id == identity.mark_id
         )
         with Session(self.engine) as session:
-            return session.execute(
-                select(Snapshot.id)
+            row = session.execute(
+                select(Snapshot.id, Snapshot.content_hash)
                 .join(Room, Room.id == Snapshot.room_id)
                 .where(
                     mark_clause,
                     Room.tab == identity.tab,
                     Room.backend_key == identity.correspondence_key,
-                    Snapshot.content_hash == content_hash,
                 )
-            ).scalar_one_or_none()
+                .order_by(Snapshot.created_at.desc())
+                .limit(1)
+            ).one_or_none()
+        return None if row is None else (row.id, row.content_hash)
 
     def snapshot_meta(
         self,
@@ -1610,6 +1695,7 @@ class RoomStore:
         identity: RoomIdentity,
         snapshot: SnapshotRecord,
         *,
+        created_at: str,
         lazy_reasons: dict[str, tuple[str, Optional[str]]],
         review_threads: tuple[ReviewThreadRecord, ...],
     ) -> None:
@@ -1771,11 +1857,23 @@ class RoomStore:
                     )
                     .returning(Room.id)
                 ).scalar_one()
+            newest_at = session.execute(
+                select(func.max(Snapshot.created_at)).where(
+                    Snapshot.room_id == room_id
+                )
+            ).scalar_one()
+            # "Newest" decides Snapshot reuse and where pieces are accepted,
+            # so a Room's Snapshots never share or reverse a time.
+            assert newest_at is None or newest_at < created_at, (
+                f"Snapshot time {created_at} is not after the Room's newest "
+                f"Snapshot at {newest_at}"
+            )
             session.execute(
                 insert(Snapshot).values(
                     id=snapshot.id,
                     room_id=room_id,
                     content_hash=snapshot.content_hash,
+                    created_at=created_at,
                 )
             )
             session.execute(
@@ -2926,7 +3024,9 @@ class RoomStore:
         self,
         thread_rows: tuple[ReviewThreadRecord, ...],
         actions: tuple[ReviewActionInput, ...],
+        pieces: tuple[tuple[str, ReviewPieceInput], ...],
     ) -> tuple[int, ...]:
+        """Write a batch; each piece names the operation id of its reply."""
         assert actions != (), "review batch must contain at least one action"
         pairs = [
             (row.placement.thread_id, row.placement.snapshot_id)
@@ -2966,7 +3066,73 @@ class RoomStore:
                     for offset, action in enumerate(actions)
                 ],
             )
+            if pieces != ():
+                session.execute(
+                    insert(ReviewPiece),
+                    [
+                        {
+                            "operation_id": operation_id,
+                            "position": piece.position,
+                            "snapshot_file_id": piece.snapshot_file_id,
+                            "side": piece.side,
+                            "start_line": piece.start_line,
+                            "end_line": piece.end_line,
+                            "note": piece.note,
+                            "private_locator": piece.private_locator,
+                        }
+                        for operation_id, piece in pieces
+                    ],
+                )
         return tuple(range(next_activity_id, next_activity_id + len(actions)))
+
+    def review_pieces(
+        self, thread_ids: tuple[str, ...]
+    ) -> tuple[ReviewPieceRecord, ...]:
+        """Every piece of these Threads, in activity and then piece order."""
+        if thread_ids == ():
+            return ()
+        with Session(self.engine) as session:
+            rows = session.execute(
+                select(
+                    ReviewPiece,
+                    ReviewAction.thread_id,
+                    ReviewAction.comment_id,
+                    ReviewAction.activity_id,
+                    SnapshotFile.snapshot_id,
+                )
+                .join(
+                    ReviewAction,
+                    ReviewAction.operation_id == ReviewPiece.operation_id,
+                )
+                .join(
+                    SnapshotFile,
+                    SnapshotFile.id == ReviewPiece.snapshot_file_id,
+                )
+                .where(ReviewAction.thread_id.in_(set(thread_ids)))
+                .order_by(ReviewAction.activity_id, ReviewPiece.position)
+            ).all()
+        records: list[ReviewPieceRecord] = []
+        for piece, thread_id, comment_id, activity_id, snapshot_id in rows:
+            assert comment_id is not None, "a piece belongs to a reply"
+            records.append(
+                ReviewPieceRecord(
+                    piece=ReviewPieceInput(
+                        position=piece.position,
+                        snapshot_file_id=piece.snapshot_file_id,
+                        side=piece.side,
+                        start_line=piece.start_line,
+                        end_line=piece.end_line,
+                        note=piece.note,
+                        private_locator=piece.private_locator,
+                    ),
+                    thread_id=thread_id,
+                    operation_id=piece.operation_id,
+                    comment_id=comment_id,
+                    snapshot_id=snapshot_id,
+                    activity_id=activity_id,
+                )
+            )
+        return tuple(records)
 
     def review_latest_activity_id(self, identity: RoomIdentity) -> int:
         mark_clause = (
@@ -2987,6 +3153,21 @@ class RoomStore:
             ).scalar_one()
         return 0 if latest is None else latest
 
+    def later_snapshots(self, snapshot_id: str) -> frozenset[str]:
+        """Ids of the Snapshots its Room published after this one."""
+        shown = aliased(Snapshot)
+        with Session(self.engine) as session:
+            return frozenset(
+                session.scalars(
+                    select(Snapshot.id)
+                    .join(shown, shown.room_id == Snapshot.room_id)
+                    .where(
+                        shown.id == snapshot_id,
+                        Snapshot.created_at > shown.created_at,
+                    )
+                )
+            )
+
     def rooms_for_mark(
         self, mark_id: int
     ) -> tuple[tuple[RoomIdentity, str], ...]:
@@ -2995,9 +3176,7 @@ class RoomStore:
                 select(Room.id, Room.tab, Room.backend_key, Snapshot.id)
                 .join(Snapshot, Snapshot.room_id == Room.id)
                 .where(Room.mark_id == mark_id)
-                # `snapshot.rowid` grows with publication, so within one Room
-                # the last row is the most recently published Snapshot.
-                .order_by(Room.id, literal_column("snapshot.rowid"))
+                .order_by(Room.id, Snapshot.created_at)
             ).all()
         rooms: dict[int, tuple[RoomIdentity, str]] = {}
         for room_id, tab, backend_key, snapshot_id in rows:
@@ -3009,13 +3188,17 @@ class RoomStore:
             )
         return tuple(rooms.values())
 
-    def review_thread_origin_snapshot(self, thread_id: str) -> Optional[str]:
+    def review_thread_latest_snapshot(self, thread_id: str) -> Optional[str]:
         with Session(self.engine) as session:
-            return session.execute(
-                select(ReviewThread.origin_snapshot_id).where(
-                    ReviewThread.thread_id == thread_id
+            return session.scalars(
+                select(ReviewThreadPlacement.snapshot_id)
+                .join(
+                    Snapshot, Snapshot.id == ReviewThreadPlacement.snapshot_id
                 )
-            ).scalar_one_or_none()
+                .where(ReviewThreadPlacement.thread_id == thread_id)
+                .order_by(Snapshot.created_at.desc())
+                .limit(1)
+            ).one_or_none()
 
     def review_thread_histories(
         self, thread_ids: Iterable[str]

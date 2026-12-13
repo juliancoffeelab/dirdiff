@@ -1,4 +1,5 @@
 from dirdiff.formats.base import (
+    FLATFILE_BAY_KEY,
     BayContext,
     ComposeContext,
     ImageBay,
@@ -13,6 +14,7 @@ from dirdiff.formats.composer import (
 )
 
 __all__ = [
+    "FLATFILE_BAY_KEY",
     "BayContext",
     "ComposeContext",
     "Composer",

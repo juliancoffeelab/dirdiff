@@ -66,6 +66,8 @@ from dirdiff.review import (
     EditComment,
     FilePair,
     LineRange,
+    Piece,
+    PointedPieces,
     ProfileAuthor,
     ReviewBatchAction,
     ReviewCommentView,
@@ -91,7 +93,9 @@ from dirdiff.server.base import (
     ManifestSelection,
     PullRequestManifestSelection,
     RefsManifestSelection,
-    ReviewExcerptResponse,
+    ReviewChangeResponse,
+    ReviewDiffExcerptResponse,
+    ReviewLaterChangeResponse,
 )
 from dirdiff.util import JsonValue, Some
 
@@ -249,6 +253,9 @@ class AgentComment(ApiModel):
     revision: int = Field(ge=0)
     created_at: datetime
     updated_at: datetime
+    # The pieces this reply pointed at, each as a diff hunk with its note;
+    # withheld when they lie in a Snapshot later than the one read.
+    change: ReviewChangeResponse | ReviewLaterChangeResponse | None
 
 
 class AgentCommentPreview(ApiModel):
@@ -320,7 +327,7 @@ class AgentThread(ApiModel):
     status: AgentStatus
     waiting_on: AgentWaiting
     location: AgentLocation | None
-    original_excerpt: ReviewExcerptResponse | None
+    original_excerpt: ReviewDiffExcerptResponse | None
     comments: list[AgentComment]
     page: int = Field(ge=1)
     limit: int = Field(ge=1)
@@ -396,11 +403,36 @@ class AgentCreateAction(ApiModel):
         return self
 
 
+class AgentPiece(ApiModel):
+    path: str = Field(min_length=1)
+    side: Literal["left", "right"]
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    note: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def validate_order(self) -> Self:
+        LineRange(self.start_line, self.end_line)
+        if self.note is not None and self.note.strip() == "":
+            raise ValueError("A piece note cannot be blank.")
+        return self
+
+
 class AgentCommentAction(ApiModel):
     kind: Literal["comment"]
     thread_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     role: ReviewRole
     body: str
+    # Lines of the Room's newest Snapshot this reply points at; the Thread's
+    # marker moves to the first. Sent together with that Snapshot's id.
+    snapshot_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    pieces: list[AgentPiece] | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def validate_pieces(self) -> Self:
+        if (self.snapshot_id is None) != (self.pieces is None):
+            raise ValueError("snapshot_id and pieces must be sent together.")
+        return self
 
 
 class AgentResolveAction(ApiModel):
@@ -547,6 +579,7 @@ class ExternalAgentRoutes:
 
     def agent_comment(self, comment: ReviewCommentView) -> AgentComment:
         author = comment["author"]
+        change = comment.get("change")
         return AgentComment(
             comment_id=comment["comment_id"],
             author=AgentAuthor(
@@ -561,6 +594,13 @@ class ExternalAgentRoutes:
             revision=comment["revision"],
             created_at=comment["created_at"],
             updated_at=comment["updated_at"],
+            change=(
+                None
+                if change is None
+                else ReviewLaterChangeResponse(kind="later-snapshot")
+                if change["kind"] == "later-snapshot"
+                else ReviewChangeResponse.model_validate(change)
+            ),
         )
 
     def agent_location(
@@ -572,13 +612,11 @@ class ExternalAgentRoutes:
         if origin["kind"] == "review":
             assert placement["kind"] == "review-scope"
             return None, None
-        pair = origin["file"]
-        path = (
-            pair["left_path"]
-            if origin["side"] == "left"
-            else pair["right_path"]
-        )
-        assert path is not None, "origin side must name a present path"
+        pointed = view.get("pointed_target")
+        pair = origin["file"] if pointed is None else pointed["file"]
+        side = origin["side"] if pointed is None else pointed["side"]
+        path = pair["left_path"] if side == "left" else pair["right_path"]
+        assert path is not None, "marker side must name a present path"
         reason: AgentOutdatedReason | None
         match placement["kind"]:
             case "region-kept" | "whole-file":
@@ -595,21 +633,26 @@ class ExternalAgentRoutes:
                 reason = "file_unreadable"
             case "review-scope":
                 raise AssertionError("review-scope placement on a File origin")
-        if origin["kind"] == "file-start":
-            return (
-                AgentLocation(path=path, side=origin["side"], bay_key=None),
-                reason,
+        bay_key = (
+            None if origin["kind"] == "file-start" else origin["bay"]["bay_key"]
+        )
+        lines = None if origin["kind"] == "file-start" else origin["range"]
+        if pointed is not None:
+            bay_key = (
+                None if pointed["bay"] is None else pointed["bay"]["bay_key"]
             )
-        bay_key = origin["bay"]["bay_key"]
-        lines = origin["range"]
+            # A moved marker keeps no line of the origin's.
+            lines = None
         if placement["kind"] in ("region-kept", "region-changed"):
             lines = placement["range"]
         elif placement["kind"] == "bay-lost":
             bay_key = placement["bay"]["bay_key"]
+        if bay_key is None or lines is None:
+            return AgentLocation(path=path, side=side, bay_key=bay_key), reason
         return (
             AgentLocation(
                 path=path,
-                side=origin["side"],
+                side=side,
                 bay_key=bay_key,
                 start_line=lines["start_line"],
                 end_line=lines["end_line"],
@@ -1189,8 +1232,8 @@ class ExternalAgentRoutes:
         limit: int = Query(default=20, ge=1, le=_PAGE_LIMIT_MAX),
     ) -> AgentThread | PlainTextResponse:
         try:
-            room, origin_snapshot = self.room_lord.find_thread_room(thread_id)
-            view = room.get_thread(origin_snapshot, thread_id).discussion()
+            room, snapshot_id = self.room_lord.find_thread_room(thread_id)
+            view = room.get_thread(snapshot_id, thread_id).discussion()
             location, _reason = self.agent_location(view)
             origin = view["origin_target"]
             excerpt = (
@@ -1198,6 +1241,7 @@ class ExternalAgentRoutes:
                 if origin["kind"] == "text" and "excerpt" in origin
                 else None
             )
+
             start = (page - 1) * limit
             total = len(view["comments"])
             return AgentThread(
@@ -1207,9 +1251,9 @@ class ExternalAgentRoutes:
                 waiting_on=view["attention"],
                 location=location,
                 original_excerpt=(
-                    ReviewExcerptResponse.model_validate(excerpt)
-                    if excerpt is not None
-                    else None
+                    None
+                    if excerpt is None
+                    else ReviewDiffExcerptResponse.model_validate(excerpt)
                 ),
                 comments=[
                     self.agent_comment(comment)
@@ -1286,8 +1330,31 @@ class ExternalAgentRoutes:
                         context["mark_id"], context["selection"].baseline
                     )
             # Repository path to File pair, read once per Snapshot that a
-            # code-targeted creation names.
+            # code-targeted creation or a piece names.
             pairs: dict[str, dict[tuple[str, str], FilePair]] = {}
+
+            def pair_of(snapshot_key: str, side: str, path: str) -> FilePair:
+                if snapshot_key not in pairs:
+                    by_path: dict[tuple[str, str], FilePair] = {}
+                    for left, right, _meta in room.manifested(
+                        UUID(hex=snapshot_key)
+                    ):
+                        pair = FilePair(
+                            left.map(Path.as_posix),
+                            right.map(Path.as_posix),
+                        )
+                        if isinstance(left, Some):
+                            by_path[("left", left.get().as_posix())] = pair
+                        if isinstance(right, Some):
+                            by_path[("right", right.get().as_posix())] = pair
+                    pairs[snapshot_key] = by_path
+                found = pairs[snapshot_key].get((side, path))
+                if found is None:
+                    raise DirdiffError(
+                        f"No {side} File {path!r} in the Snapshot."
+                    )
+                return found
+
             batch: list[ReviewBatchAction] = []
             for action in request.actions:
                 if isinstance(action, AgentCreateAction):
@@ -1309,28 +1376,9 @@ class ExternalAgentRoutes:
                         )
                         continue
                     assert action.side is not None and action.bay is not None
-                    if action.snapshot_id not in pairs:
-                        by_path: dict[tuple[str, str], FilePair] = {}
-                        for left, right, _meta in room.manifested(snapshot_id):
-                            pair = FilePair(
-                                left.map(Path.as_posix),
-                                right.map(Path.as_posix),
-                            )
-                            if isinstance(left, Some):
-                                by_path[("left", left.get().as_posix())] = pair
-                            if isinstance(right, Some):
-                                by_path[("right", right.get().as_posix())] = (
-                                    pair
-                                )
-                        pairs[action.snapshot_id] = by_path
-                    found = pairs[action.snapshot_id].get(
-                        (action.side, action.path)
+                    found = pair_of(
+                        action.snapshot_id, action.side, action.path
                     )
-                    if found is None:
-                        raise DirdiffError(
-                            f"No {action.side} File {action.path!r} in the "
-                            "Snapshot."
-                        )
                     batch.append(
                         BatchCreate(
                             snapshot_id,
@@ -1356,6 +1404,25 @@ class ExternalAgentRoutes:
                     continue
                 thread_id = UUID(hex=action.thread_id)
                 if isinstance(action, AgentCommentAction):
+                    pointed: PointedPieces | None = None
+                    if action.pieces is not None:
+                        assert action.snapshot_id is not None
+                        pointed = PointedPieces(
+                            UUID(hex=action.snapshot_id),
+                            tuple(
+                                Piece(
+                                    pair_of(
+                                        action.snapshot_id,
+                                        piece.side,
+                                        piece.path,
+                                    ),
+                                    piece.side,
+                                    LineRange(piece.start_line, piece.end_line),
+                                    piece.note,
+                                )
+                                for piece in action.pieces
+                            ),
+                        )
                     batch.append(
                         BatchComment(
                             thread_id,
@@ -1366,6 +1433,7 @@ class ExternalAgentRoutes:
                                 body=action.body,
                             ),
                             action.role,
+                            pointed,
                         )
                     )
                 elif isinstance(
