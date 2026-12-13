@@ -76,8 +76,8 @@ live in skills under `.agents/skills/`.
     interface.
   - [`formats.md`](spec/formats.md): composition of Files into frames and bays,
     and enrichment.
-  - [`comments.md`](spec/comments.md): comment Thread placement, excerpts,
-    paging and the review HUD.
+  - [`comments.md`](spec/comments.md): comment Thread placement, paging,
+    attachments and security.
   - [`tabs.md`](spec/tabs.md): Tab selections, views, the Structure view and
     preferences.
   - [`file-lane.md`](spec/file-lane.md): loading of one mounted snapshot.
