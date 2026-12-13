@@ -30,8 +30,6 @@
   `/api/file-diff` query, with the header's line engine, so the panel and the
   lane never disagree on rows or bay keys.
 - A comment in the item panel is the same line Thread as in the File lane.
-- History uses its fixed split host, and the graph's header registers with
-  Review as a File header does ([`comments.md`](comments.md)).
 
 ## Preferences
 

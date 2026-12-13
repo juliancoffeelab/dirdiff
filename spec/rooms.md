@@ -20,8 +20,8 @@ A Tab's law of correspondence selects the Room.
 - The HUD knows only the opaque `snapshot_id` from `/api/manifest`, never Room
   identity, lifetime or storage. Snapshot ids are never reused.
 - `corresponding_room` finds or creates the Room by the law of correspondence
-  alone, then captures the current state or reuses an equal Snapshot. Snapshot
-  identity never takes part in correspondence.
+  alone, then captures the current state. Snapshot identity never takes part
+  in correspondence.
 - `find_room` finds the Room containing a Snapshot, which is globally unique.
 - A Room holds no selected Snapshot: every File and Thread operation names its
   Snapshot.
@@ -109,8 +109,7 @@ for equality only.
   Snapshot derives none.
 - Reading Threads never creates or repairs placements. Creating a Thread
   commits its origin and first Comment together; a whole-review Thread also
-  gets a placement in every existing Snapshot of its Room
-  ([`comments.md`](comments.md)).
+  gets a placement in every existing Snapshot of its Room.
 - The agent capture response points at the published Snapshot directory; its
   layout is described in
   `.agents/skills/board-review/references/snapshot_structure.md`.
