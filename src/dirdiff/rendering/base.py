@@ -415,15 +415,17 @@ _LANGUAGE_SPECS: tuple[_SyntaxLanguageSpec, ...] = (
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_ocaml",
-        query_path="queries/highlights.scm",
+        query_path="queries/highlights/ocaml.scm",
         suffixes=(".ml",),
         language_attr="language_ocaml",
+        query_package="dirdiff",
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_ocaml",
-        query_path="queries/highlights.scm",
+        query_path="queries/highlights/ocaml-interface.scm",
         suffixes=(".mli",),
         language_attr="language_ocaml_interface",
+        query_package="dirdiff",
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_toml",
