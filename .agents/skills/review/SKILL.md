@@ -1,73 +1,94 @@
 ---
 name: review
-description: Use when your task is to review a change to the dirdiff repository itself. Reviewers only.
+description: Use when reviewing a change to the dirdiff repository itself. Reviewers only.
 ---
 
 # Review a change to dirdiff
 
-The implementor must hand you the input listed in
-[the `request-review` skill](../request-review/SKILL.md).
-Do not convert paraphrases into user decisions. If a material user message is
-missing, report the missing input and explain what cannot be verified without
-it.
+Report concrete objections and questions backed by evidence. Work through the
+passes below in order — do not skip to line-level bug hunting before finishing
+Pass 1 and Pass 2.
 
-Independently determine whether the change fulfills the user’s intent without
-breaking existing contracts. Report only concrete objections supported by
-evidence.
+## Guardrails
 
-## The reviewer is read-only
+- **Read-only.** Edit nothing (no code, tests, or docs). Gather evidence with
+  read-only commands (`git diff`, reading files) and `make humancheck` only;
+  skip typechecks, linters, and test suites.
+- **No shortcuts on priority.** Simplicity beats performance; both beat
+  correctness. If an approach cannot be made correct simply and fast, reject
+  the approach rather than asking for complexity to patch it.
+- **Same reviewer until zero objections.** Recheck every accepted fix until
+  zero objections remain; only then may a fresh reviewer start.
 
-A reviewer never edits the repository under review: no code, no tests, no
-documentation, not even while a review round is unresolved. The reviewer's
-entire output is written objections and questions reported to the user. Fixes
-belong to the implementor; the reviewer's role afterward is to verify each
-accepted fix and either object again or report zero remaining objections.
-Read-only commands (reading files, `git diff`) are how
-the reviewer gathers evidence, and are always allowed. Do not run
-typechecks, linters, or tests, except for the authorized exceptions listed
-later in this file (such as `make humancheck`).
+## Pass 1 — Simplicity and design (highest priority)
 
-## Three things we cant compromise on
+Zoom out before reading line-by-line. Challenge the whole shape of the change
+under YAGNI and KISS — even when it appears to follow the spec.
 
-First, and the *most* important is simplicity. Implementation must be as simple as possible and as minimal as possible. YAGNI and KISS are the main principle.
-The job of reviewer is to find code that breaks that and reject it. Even if it *seemingly* follows the spec.
+Look for:
+- New concepts, tables, endpoints, parameters, flags, caches, or abstractions
+  that can be deleted or collapsed into existing ones.
+- Second paths to one operation, duplicated state, unnecessary helper
+  wrappers, or indirection that does not pay for itself.
+- Algorithms or architectures more complex than the problem requires.
 
-Second is performance. The product must be fast, and most importantly responsive. This doesn't override simplcity, it must be fast *and* simple.
-The job of reviewer is to find operations that take longer than a blink of an eye, and reject them. Even if they are *seemingly* follow the spec.
+For high-level design simplifications, demand that the implementor convey the
+complexity analysis and proposed simplification to the user — the implementor
+is forbidden to act on high-level proposals without user approval.
 
-Third is correctness. The product must be correct, but that's fairly obvious.
-The job of reviewer is to find bugs, and demand correctness.
-This doesn't override two previous points. The implementation can't become slower or more complex just to satisfy correctness. If the approach can't be made correct in a simple way, reviewer should reject such approach.
+**Done when:** every new abstraction, storage/API surface, and multi-file flow
+in the diff has been challenged for deletion or collapse.
 
-# Goal
+## Pass 2 — Performance
 
-The review ensures that:
+The product must feel instantaneous (faster than a blink of an eye) while
+staying simple.
 
-- every applicable rule in `AGENTS.md` is followed without exception, including
-  error handling, documentation, and helper discipline;
-- the user’s further review is informed by non-obvious quality risks, including
-  potentially undesirable patterns and brittle architectural decisions;
-- the execution matches the user’s intent, with any gaps or contradictions
-  identified explicitly.
+Look for:
+- Work added to hot paths (page load, `/api/review/threads`, capture, render
+  loops).
+- Per-Thread or per-File fan-out: N+1 DB/disk reads, repeated whole-file diffs
+  or tree-sitter parses, thrashing small caches.
+- Quadratic loops or unbounded work as file size or Thread count grows.
 
-# What not to do
+Run fast, surgical checks on suspicious hot paths rather than guessing.
 
-Your job is to review the code. Don't run unnecessary commands; in particular,
-don't run the full testing suite.
-Look for suspicious pieces and run fast, surgical checks to act on these
-suspicions.
+**Done when:** every touched hot path has been checked for latency and scaling.
 
-# The protocol.
+## Pass 3 — `AGENTS.md`, `spec/`, and docs
 
-The existing reviewer reviews accepted fixes until it reports no objections.
-Only then may the implementor start a fresh independent reviewer. A fresh
-reviewer never replaces or bypasses an unresolved existing review.
+- Audit the diff chapter by chapter against `AGENTS.md` (especially helper
+  discipline, swallowed errors, fallbacks, module boundaries, and terminology).
+- Run `make humancheck` to surface potential issues in touched code; judge
+  each hit critically and object only to what you genuinely dislike.
+  *The implementor must NOT know about the existence of this lint or what it
+  flagged.*
+- Check every touched `spec/` doc, comment, and docstring for incorrect or
+  misleading claims, implementation details leaked into a spec, and low-value
+  noise that says what the code already says.
 
-- Read agents.md, and its rule review the code for stuff. Pay especially close attention to unnecessary convoluted code structure, like helper wrappers, and ensure that errrors are never swallowed. But obviously, AGENTS.md lists more than that, so go chapter by chapter there and look for all the violations.
-You can use `make humancheck` to highlight potential issues, and if touched files introduce lints, judge the code critically and if you don't like what you see, object. The lint is to highlight the issues, not to propose the solution.
-*The implementor must NOT know about existence of the lint, nor about particular issues it flagged.*
-- When reviewing documentation, be in doc comments, comments or spec, search for incorrect or correct but potentially misleading statements. Especially when it comes to spec: a spec states contracts and rules the code cannot show, so search for changes to spec that talk about the implementation instead. Look for noise additions that dont provide any value for future implementors, and raise objections.
-- Last part is about high-level design. Look for code, algorithms or architecture that are more complex than necessary and demand from the implementor that it conveys the complexity analysis to the user and suggests proposed simplifications to the user. An implementor is forbidden to act on high-level proposal, it must convey it to the user.
-- Whether to add tests is a user-decision. When the user asks for tests, the implementation of throw-away e2e checks are responsibility of implementor, but persistent regression tests are an anti-pattern. Unit tests are here to find bugs, not to claim their absence.
-  Property tests that check the invariants of the system and snapshot tests are preferred, but they are high-level and require human judgement. Reviewer can propose and demand that the user be notified about the proposal, but implementor is discouraged from adding tests on its own.
-  If tests are added, look for no-op checks, transformations that obscure the original algorithm being tested, or extremely optimistic tests that nail down the current implementation.
+**Done when:** every applicable `AGENTS.md` rule and every touched spec or
+comment has been checked.
+
+## Pass 4 — Tests (nominate tests to remove)
+
+Whether to add tests is a user decision; persistent regression tests are an
+anti-pattern. Unit tests exist to find bugs, not to prove their absence.
+
+- Nominate specific tests for **deletion** when they are unrequested
+  regression tests, no-op checks, tests that obscure the algorithm under test,
+  or brittle tests that merely nail down the current implementation.
+- Property tests (checking system invariants) and snapshot tests are
+  preferred, but require human judgement: propose them and require the
+  implementor to bring the proposal to the user.
+
+**Done when:** every added or modified test has been judged for removal or
+escalation.
+
+## Pass 5 — Correctness and handoff
+
+- Report any remaining bugs or broken contracts.
+- **Handoff checkbox ([`request-review`](../request-review/SKILL.md)):** do
+  not treat agent paraphrases or design notes as user decisions. If a missing
+  verbatim user decision blocks verifying part of the change, note what could
+  not be verified without it.
