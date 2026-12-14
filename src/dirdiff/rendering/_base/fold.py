@@ -10,7 +10,14 @@ from tree_sitter import Language, Node, Parser, Query, QueryCursor
 
 from dirdiff.engines import DiffEngineRow
 
-__all__ = ["FoldHint", "engine_row_has_change", "fold_hints_for_path"]
+__all__ = [
+    "FoldHint",
+    "RegionSpec",
+    "SourceRegion",
+    "engine_row_has_change",
+    "fold_hints",
+    "regions_in",
+]
 
 
 def engine_row_has_change(row: DiffEngineRow) -> bool:
@@ -47,30 +54,56 @@ RegionKind = Literal[
     "section",
     "top_level",
 ]
-StartMode = Literal["node_start", "next_line"]
+# A query names what a pattern folds by its capture.
+_FOLD_CAPTURES: dict[str, RegionKind] = {
+    "fold.function": "function_like",
+    "fold.class": "class_like",
+    "fold.container": "container",
+    "fold.section": "section",
+}
+_OTHER_CAPTURES = frozenset({"fold.label", "anchor", "anchor.label"})
+_MIN_HIDDEN_ROWS: dict[RegionKind, int] = {
+    "function_like": 1,
+    "class_like": 1,
+    "container": 2,
+    "section": 1,
+}
 
 
 @dataclass(frozen=True)
-class FoldRule:
-    region_kind: RegionKind
-    start_mode: StartMode
-    min_hidden_rows: int
+class RegionSpec:
+    """One language's regions, defined by a query.
 
+    A pattern captures a body to hide as `@fold.function`, `@fold.class` or
+    `@fold.container`, labelled by `@fold.label`; `@fold.section` captures a
+    heading whose section folds. An `@anchor` pattern, labelled by
+    `@anchor.label`, captures a region that only names a place and never
+    folds.
+    """
 
-@dataclass(frozen=True)
-class FoldLanguageSpec:
-    module_name: str
     query_path: str
-    suffixes: tuple[str, ...]
-    # Indexed by query pattern number, so the order must match query_path.
-    rules: tuple[FoldRule, ...]
-    filenames: tuple[str, ...] = ()
-    language_attr: str = "language"
+    # Kinds whose captured node begins on the line below its header, as an
+    # indented block does. Any other begins on the header line, as a braced
+    # body does, and hides from the next line on.
+    starts_below: frozenset[RegionKind] = frozenset()
+
+
+@dataclass(frozen=True)
+class SourceRegion:
+    node_type: str
+    name: str | None
+    start_byte: int
+    end_byte: int
+    # One-based and inclusive.
+    start_line: int
+    end_line: int
+    # Index, in the same tuple, of the smallest region holding this one.
+    parent: int | None
 
 
 @dataclass
 class FoldCandidate:
-    rule: FoldRule
+    kind: RegionKind
     fold_node: Node
     context_node: Node
     label_text: str | None
@@ -95,11 +128,15 @@ class TopLevelItem:
 
 TOP_LEVEL_NODE_KINDS: dict[str, str] = {
     "abstract_class_declaration": "declaration",
+    "alias_declaration": "declaration",
     "class_declaration": "declaration",
     "class_definition": "declaration",
+    "class_specifier": "declaration",
     "const_item": "declaration",
+    "declaration": "declaration",
     "decorated_definition": "declaration",
     "enum_item": "declaration",
+    "enum_specifier": "declaration",
     "expression_statement": "declaration",
     "function_declaration": "declaration",
     "function_definition": "declaration",
@@ -112,153 +149,44 @@ TOP_LEVEL_NODE_KINDS: dict[str, str] = {
     "interface_declaration": "declaration",
     "let_declaration": "declaration",
     "lexical_declaration": "declaration",
+    "linkage_specification": "declaration",
+    "namespace_definition": "declaration",
+    "preproc_def": "declaration",
+    "preproc_function_def": "declaration",
+    "preproc_include": "import",
     "method_definition": "declaration",
     "media_statement": "declaration",
     "keyframes_statement": "declaration",
     "rule_set": "declaration",
     "static_item": "declaration",
     "struct_item": "declaration",
+    "struct_specifier": "declaration",
+    "template_declaration": "declaration",
     "supports_statement": "declaration",
     "trait_item": "declaration",
     "type_alias_declaration": "declaration",
+    "type_definition": "declaration",
+    "union_specifier": "declaration",
     "type_item": "declaration",
     "use_declaration": "import",
+    "using_declaration": "import",
     "variable_declaration": "declaration",
 }
 
 
-FOLD_LANGUAGE_SPECS: tuple[FoldLanguageSpec, ...] = (
-    FoldLanguageSpec(
-        module_name="tree_sitter_python",
-        query_path="queries/folds/python.scm",
-        suffixes=(".py", ".pyi", ".pyw"),
-        rules=(
-            FoldRule("function_like", "node_start", 1),
-            FoldRule("class_like", "node_start", 1),
-            FoldRule("container", "next_line", 2),
-        ),
-    ),
-    FoldLanguageSpec(
-        module_name="tree_sitter_javascript",
-        query_path="queries/folds/javascript.scm",
-        suffixes=(".js", ".jsx", ".mjs", ".cjs"),
-        rules=(
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("class_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("container", "next_line", 2),
-        ),
-    ),
-    FoldLanguageSpec(
-        module_name="tree_sitter_typescript",
-        query_path="queries/folds/typescript.scm",
-        suffixes=(".ts", ".mts", ".cts"),
-        rules=(
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("class_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("class_like", "next_line", 1),
-            FoldRule("container", "next_line", 2),
-        ),
-        language_attr="language_typescript",
-    ),
-    FoldLanguageSpec(
-        module_name="tree_sitter_typescript",
-        query_path="queries/folds/typescript.scm",
-        suffixes=(".tsx",),
-        rules=(
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("class_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("class_like", "next_line", 1),
-            FoldRule("container", "next_line", 2),
-        ),
-        language_attr="language_tsx",
-    ),
-    FoldLanguageSpec(
-        module_name="tree_sitter_rust",
-        query_path="queries/folds/rust.scm",
-        suffixes=(".rs",),
-        rules=(
-            FoldRule("function_like", "next_line", 1),
-            FoldRule("class_like", "next_line", 1),
-            FoldRule("class_like", "next_line", 1),
-            FoldRule("container", "next_line", 2),
-        ),
-    ),
-    FoldLanguageSpec(
-        module_name="tree_sitter_css",
-        query_path="queries/folds/css.scm",
-        suffixes=(".css",),
-        rules=(
-            FoldRule("container", "next_line", 2),
-            FoldRule("container", "next_line", 2),
-            FoldRule("container", "next_line", 2),
-            FoldRule("container", "next_line", 2),
-        ),
-    ),
-    FoldLanguageSpec(
-        module_name="tree_sitter_json",
-        query_path="queries/folds/json.scm",
-        suffixes=(".json",),
-        rules=(FoldRule("container", "next_line", 2),),
-    ),
-    FoldLanguageSpec(
-        module_name="tree_sitter_toml",
-        query_path="queries/folds/toml.scm",
-        suffixes=(".toml",),
-        rules=(FoldRule("container", "next_line", 2),),
-        filenames=("pyproject.toml",),
-    ),
-    FoldLanguageSpec(
-        module_name="tree_sitter_yaml",
-        query_path="queries/folds/yaml.scm",
-        suffixes=(".yaml", ".yml"),
-        rules=(FoldRule("container", "node_start", 2),),
-    ),
-    FoldLanguageSpec(
-        module_name="tree_sitter_markdown",
-        query_path="queries/folds/markdown.scm",
-        suffixes=(".md", ".markdown"),
-        rules=(FoldRule("section", "node_start", 1),),
-    ),
-)
-
-
-def fold_hints_for_path(
-    path: str | None,
+def fold_hints(
+    module_name: str,
+    language_attr: str,
+    spec: RegionSpec,
     text: str,
     rows: list[DiffEngineRow],
 ) -> list[FoldHint]:
-    # An empty list means no safe folds (unsupported language, grammar
-    # unavailable, parse failure), not a failed diff.
-    if path is None or rows == []:
+    if rows == []:
         return []
 
-    spec = _spec_for_path(path)
-    if spec is None:
-        return []
-
-    try:
-        language, query = _load_language_query(
-            spec.module_name,
-            spec.language_attr,
-            spec.query_path,
-        )
-    except ImportError, AttributeError, FileNotFoundError, OSError, ValueError:
-        return []
+    language, query, captures = _load_language_query(
+        module_name, language_attr, spec.query_path
+    )
 
     parser = Parser(language)
     source_bytes = text.encode("utf-8")
@@ -272,9 +200,8 @@ def fold_hints_for_path(
         return []
 
     cursor = QueryCursor(query)
-    if any(rule.region_kind == "section" for rule in spec.rules):
+    if "fold.section" in captures:
         hints = _collect_markdown_section_hints(
-            spec,
             cursor.matches(tree.root_node),
             source_bytes,
             right_line_to_row,
@@ -314,27 +241,146 @@ def fold_hints_for_path(
             )
         )
         hints.sort(key=_fold_hint_sort_key)
+        # Regions opened on one line, as in `namespace a { namespace b {`,
+        # hide the same rows; one hint stands for them.
+        hints = [
+            hint
+            for index, hint in enumerate(hints)
+            if index == 0
+            or _fold_hint_sort_key(hint)
+            != _fold_hint_sort_key(hints[index - 1])
+        ]
     return hints
 
 
+def regions_in(
+    module_name: str, language_attr: str, spec: RegionSpec, text: str
+) -> tuple[SourceRegion, ...]:
+    """The regions of a text, each after the regions that hold it."""
+    language, query, captures = _load_language_query(
+        module_name, language_attr, spec.query_path
+    )
+    source_bytes = text.encode("utf-8")
+    root = Parser(language).parse(source_bytes).root_node
+    matches = QueryCursor(query).matches(root)
+
+    def name_of(labels: list[Node]) -> str | None:
+        if labels == []:
+            return None
+        return " ".join(_node_text(labels[0], source_bytes).split()) or None
+
+    # (start byte, end byte, node type) -> (name, start line, end line)
+    found: dict[tuple[int, int, str], tuple[str | None, int, int]] = {}
+    if "fold.section" in captures:
+        headings = sorted(
+            (
+                capture_map["fold.section"][0]
+                for _pattern, capture_map in matches
+                if capture_map.get("fold.section", []) != []
+            ),
+            key=lambda heading: heading.start_byte,
+        )
+        last_line = max(1, len(text.splitlines()))
+        for index, heading in enumerate(headings):
+            level = _markdown_heading_level(heading)
+            following = next(
+                (
+                    later
+                    for later in headings[index + 1 :]
+                    if _markdown_heading_level(later) <= level
+                ),
+                None,
+            )
+            title = _node_text(heading, source_bytes).splitlines()
+            found[
+                (
+                    heading.start_byte,
+                    len(source_bytes)
+                    if following is None
+                    else following.start_byte,
+                    "section",
+                )
+            ] = (
+                (title[0].strip().lstrip("#").strip() if title != [] else "")
+                or None,
+                heading.start_point.row + 1,
+                last_line if following is None else following.start_point.row,
+            )
+    else:
+        for _pattern, capture_map in matches:
+            folded = _folded(capture_map)
+            anchor_nodes = capture_map.get("anchor", [])
+            if folded is not None:
+                node = _context_node(*folded)
+                name = name_of(capture_map.get("fold.label", []))
+            elif anchor_nodes != []:
+                node = anchor_nodes[0]
+                name = name_of(capture_map.get("anchor.label", []))
+            else:
+                continue
+            key = (node.start_byte, node.end_byte, node.type)
+            # Two patterns may capture one node; the named one wins.
+            if key not in found or found[key][0] is None:
+                found[key] = (name, *_node_line_span(node, source_bytes))
+
+    regions: list[SourceRegion] = []
+    enclosing: list[int] = []
+    for (start_byte, end_byte, node_type), (
+        name,
+        start_line,
+        end_line,
+    ) in sorted(found.items(), key=lambda item: (item[0][0], -item[0][1])):
+        while enclosing != [] and regions[enclosing[-1]].end_byte < end_byte:
+            enclosing.pop()
+        regions.append(
+            SourceRegion(
+                node_type,
+                name,
+                start_byte,
+                end_byte,
+                start_line,
+                end_line,
+                enclosing[-1] if enclosing != [] else None,
+            )
+        )
+        enclosing.append(len(regions) - 1)
+    return tuple(regions)
+
+
+def _folded(
+    capture_map: dict[str, list[Node]],
+) -> tuple[RegionKind, Node] | None:
+    """What one match folds, if it folds anything."""
+    for capture, kind in _FOLD_CAPTURES.items():
+        nodes = capture_map.get(capture, [])
+        if nodes != []:
+            return kind, nodes[0]
+    return None
+
+
+def _context_node(kind: RegionKind, fold_node: Node) -> Node:
+    """The region a folded body belongs to: a function or class owns the
+    body captured inside it, a container is its own region."""
+    return (
+        fold_node.parent
+        if kind in {"function_like", "class_like"}
+        and fold_node.parent is not None
+        else fold_node
+    )
+
+
 def _collect_markdown_section_hints(
-    spec: FoldLanguageSpec,
     matches: list[tuple[int, dict[str, list[Node]]]],
     source_bytes: bytes,
     right_line_to_row: dict[int, int],
     rows: list[DiffEngineRow],
 ) -> list[FoldHint]:
-    if spec.rules == ():
-        return []
-
     headings: list[tuple[Node, int, str]] = []
-    for pattern_index, capture_map in matches:
-        if pattern_index >= len(spec.rules):
+    for _pattern, capture_map in matches:
+        heading_nodes = capture_map.get("fold.section", [])
+        if heading_nodes == []:
             continue
-        label_nodes = capture_map.get("fold.label")
-        if label_nodes is None or label_nodes == []:
-            continue
-        heading = label_nodes[0]
+        heading = heading_nodes[0]
         heading_lines = _node_text(heading, source_bytes).splitlines()
         label_text = heading_lines[0].strip() if heading_lines else ""
         headings.append(
@@ -357,7 +403,6 @@ def _collect_markdown_section_hints(
         line_end_bytes.append(position)
 
     candidates: list[FoldCandidate] = []
-    rule = spec.rules[0]
     for index, (heading, level, label_text) in enumerate(headings):
         context_start_line, _ = _node_line_span(heading, source_bytes)
         _, heading_end_line = _node_line_span(heading, source_bytes)
@@ -382,7 +427,7 @@ def _collect_markdown_section_hints(
 
         candidates.append(
             FoldCandidate(
-                rule=rule,
+                kind="section",
                 fold_node=heading,
                 context_node=heading,
                 label_text=label_text,
@@ -418,35 +463,27 @@ def _collect_markdown_section_hints(
 
 
 def _collect_candidates(
-    spec: FoldLanguageSpec,
+    spec: RegionSpec,
     matches: list[tuple[int, dict[str, list[Node]]]],
     source_bytes: bytes,
     right_line_to_row: dict[int, int],
 ) -> list[FoldCandidate]:
     deduped: dict[tuple[str, int, int, int, int], FoldCandidate] = {}
 
-    for pattern_index, capture_map in matches:
-        if pattern_index >= len(spec.rules):
-            continue
-        fold_nodes = capture_map.get("fold")
-        if fold_nodes is None or fold_nodes == []:
+    for _pattern, capture_map in matches:
+        folded = _folded(capture_map)
+        if folded is None:
             continue
 
-        rule = spec.rules[pattern_index]
-        fold_node = fold_nodes[0]
-        context_node = (
-            fold_node.parent
-            if rule.region_kind in {"function_like", "class_like"}
-            and fold_node.parent is not None
-            else fold_node
-        )
+        kind, fold_node = folded
+        context_node = _context_node(kind, fold_node)
         context_start_line, context_end_line = _node_line_span(
             context_node, source_bytes
         )
         hidden_start_line, hidden_end_line = _hidden_line_span(
             fold_node,
             source_bytes,
-            rule.start_mode,
+            kind in spec.starts_below,
         )
         if hidden_start_line > hidden_end_line:
             continue
@@ -473,7 +510,7 @@ def _collect_candidates(
         if label_text == "":
             label_text = None
         candidate = FoldCandidate(
-            rule=rule,
+            kind=kind,
             fold_node=fold_node,
             context_node=context_node,
             label_text=label_text,
@@ -485,7 +522,7 @@ def _collect_candidates(
             context_end_byte=context_node.end_byte,
         )
         dedupe_key = (
-            rule.region_kind,
+            kind,
             candidate.context_start_byte,
             candidate.context_end_byte,
             candidate.hidden_start_row,
@@ -536,29 +573,29 @@ def _collect_hints(
     def has_ancestor_kind(region_kind: RegionKind) -> bool:
         parent = candidate.parent
         while parent is not None:
-            if parent.rule.region_kind == region_kind:
+            if parent.kind == region_kind:
                 return True
             parent = parent.parent
         return False
 
-    if candidate.rule.region_kind == "class_like":
+    if candidate.kind == "class_like":
         if region_is_unchanged():
             hint = _candidate_to_hint(candidate, rows)
             if hint is not None:
                 hints.append(hint)
         for child in _child_candidates(candidate, all_candidates):
-            if child.rule.region_kind in {"function_like", "class_like"}:
+            if child.kind in {"function_like", "class_like"}:
                 _collect_hints(child, all_candidates, rows, hints)
-    elif candidate.rule.region_kind == "function_like":
+    elif candidate.kind == "function_like":
         if region_is_unchanged():
             hint = _candidate_to_hint(candidate, rows)
             if hint is not None:
                 hints.append(hint)
         else:
             for child in _child_candidates(candidate, all_candidates):
-                if child.rule.region_kind in {"function_like", "class_like"}:
+                if child.kind in {"function_like", "class_like"}:
                     _collect_hints(child, all_candidates, rows, hints)
-    elif candidate.rule.region_kind == "container":
+    elif candidate.kind == "container":
         if not has_ancestor_kind("function_like") and not (
             has_ancestor_kind("class_like")
         ):
@@ -568,16 +605,16 @@ def _collect_hints(
                     hints.append(hint)
             else:
                 for child in _child_candidates(candidate, all_candidates):
-                    if child.rule.region_kind == "container":
+                    if child.kind == "container":
                         _collect_hints(child, all_candidates, rows, hints)
-    elif candidate.rule.region_kind == "section":
+    elif candidate.kind == "section":
         if region_is_unchanged():
             hint = _candidate_to_hint(candidate, rows)
             if hint is not None:
                 hints.append(hint)
         else:
             for child in _child_candidates(candidate, all_candidates):
-                if child.rule.region_kind == "section":
+                if child.kind == "section":
                     _collect_hints(child, all_candidates, rows, hints)
 
 
@@ -586,7 +623,7 @@ def _candidate_to_hint(
     rows: list[DiffEngineRow],
 ) -> FoldHint | None:
     hidden_rows = candidate.hidden_end_row - candidate.hidden_start_row
-    if hidden_rows < candidate.rule.min_hidden_rows:
+    if hidden_rows < _MIN_HIDDEN_ROWS[candidate.kind]:
         return None
     visible_index = candidate.hidden_start_row - 1
     visible_label = ""
@@ -595,7 +632,7 @@ def _candidate_to_hint(
         visible_label = (
             "" if raw_visible_label is None else raw_visible_label.strip()
         )
-    if candidate.rule.region_kind == "section":
+    if candidate.kind == "section":
         if candidate.label_text is not None:
             label = candidate.label_text
         else:
@@ -609,7 +646,7 @@ def _candidate_to_hint(
     return {
         "start_row": candidate.hidden_start_row,
         "end_row": candidate.hidden_end_row,
-        "kind": candidate.rule.region_kind,
+        "kind": candidate.kind,
         "label": label,
     }
 
@@ -855,10 +892,10 @@ def _node_line_span(node: Node, source_bytes: bytes) -> tuple[int, int]:
 def _hidden_line_span(
     node: Node,
     source_bytes: bytes,
-    start_mode: StartMode,
+    starts_below: bool,
 ) -> tuple[int, int]:
     start_line, end_line = _node_line_span(node, source_bytes)
-    if start_mode == "next_line":
+    if not starts_below:
         start_line += 1
     return start_line, end_line
 
@@ -901,23 +938,12 @@ def _markdown_heading_level(node: Node) -> int:
     return 6
 
 
-def _spec_for_path(path: str) -> FoldLanguageSpec | None:
-    normalized = path.casefold()
-    basename = normalized.rsplit("/", 1)[-1]
-    for spec in FOLD_LANGUAGE_SPECS:
-        if basename in spec.filenames:
-            return spec
-        if any(normalized.endswith(suffix) for suffix in spec.suffixes):
-            return spec
-    return None
-
-
 @cache
 def _load_language_query(
     module_name: str,
     language_attr: str,
     query_path: str,
-) -> tuple[Language, Query]:
+) -> tuple[Language, Query, frozenset[str]]:
     module = importlib.import_module(module_name)
     language_factory = getattr(module, language_attr)
     language = Language(language_factory())
@@ -925,4 +951,11 @@ def _load_language_query(
         language,
         files("dirdiff").joinpath(query_path).read_text(encoding="utf-8"),
     )
-    return language, query
+    captures = frozenset(
+        query.capture_name(index)
+        # The stub declares this property as a method.
+        for index in range(query.capture_count)  # type: ignore[call-overload]
+    )
+    unknown = captures - _FOLD_CAPTURES.keys() - _OTHER_CAPTURES
+    assert unknown == frozenset(), f"{query_path} captures unknown {unknown}"
+    return language, query, captures

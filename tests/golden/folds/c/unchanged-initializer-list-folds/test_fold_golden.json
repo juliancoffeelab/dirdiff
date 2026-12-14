@@ -1,0 +1,20 @@
+[
+  {
+    "end_row": 12,
+    "kind": "top_level",
+    "label": "2 unchanged declarations",
+    "start_row": 0
+  },
+  {
+    "end_row": 5,
+    "kind": "class_like",
+    "label": "enum color {",
+    "start_row": 1
+  },
+  {
+    "end_row": 12,
+    "kind": "container",
+    "label": "static const int primes[] = {",
+    "start_row": 7
+  }
+]

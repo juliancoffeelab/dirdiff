@@ -20,8 +20,11 @@ from dirdiff.engines import (
 )
 from dirdiff.rendering._base.fold import (
     FoldHint,
+    RegionSpec,
+    SourceRegion,
     engine_row_has_change,
-    fold_hints_for_path,
+    fold_hints,
+    regions_in,
 )
 
 __all__ = [
@@ -29,8 +32,10 @@ __all__ = [
     "FoldHint",
     "SyntaxClass",
     "enrich_rows_for_display",
+    "source_regions",
 ]
 __for_test__ = [
+    "_LANGUAGE_SPECS",
     "SyntaxSpan",
     "highlight_lines_for_path",
     "weave_decorated_parts",
@@ -316,6 +321,9 @@ class _SyntaxLanguageSpec:
     module_name: str
     query_path: str
     suffixes: tuple[str, ...]
+    # What folds and what names a place in a review; None for a language whose
+    # regions nobody has described yet.
+    regions: RegionSpec | None
     filenames: tuple[str, ...] = ()
     language_attr: str = "language"
     query_package: str | None = None
@@ -334,27 +342,37 @@ class _SyntaxSpan:
     classes: tuple[SyntaxClass, ...]
 
 
+_JAVASCRIPT_REGIONS = RegionSpec(query_path="queries/folds/javascript.scm")
+_TYPESCRIPT_REGIONS = RegionSpec(query_path="queries/folds/typescript.scm")
+
 _LANGUAGE_SPECS: tuple[_SyntaxLanguageSpec, ...] = (
     _SyntaxLanguageSpec(
         module_name="tree_sitter_python",
         query_path="queries/highlights.scm",
+        regions=RegionSpec(
+            query_path="queries/folds/python.scm",
+            starts_below=frozenset({"function_like", "class_like"}),
+        ),
         suffixes=(".py", ".pyi", ".pyw"),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_javascript",
         query_path="queries/highlights/javascript.scm",
+        regions=_JAVASCRIPT_REGIONS,
         suffixes=(".js", ".mjs", ".cjs"),
         query_package="dirdiff",
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_javascript",
         query_path="queries/highlights/jsx.scm",
+        regions=_JAVASCRIPT_REGIONS,
         suffixes=(".jsx",),
         query_package="dirdiff",
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_typescript",
         query_path="queries/highlights/typescript.scm",
+        regions=_TYPESCRIPT_REGIONS,
         suffixes=(".ts", ".mts", ".cts"),
         language_attr="language_typescript",
         query_package="dirdiff",
@@ -362,6 +380,7 @@ _LANGUAGE_SPECS: tuple[_SyntaxLanguageSpec, ...] = (
     _SyntaxLanguageSpec(
         module_name="tree_sitter_typescript",
         query_path="queries/highlights/tsx.scm",
+        regions=_TYPESCRIPT_REGIONS,
         suffixes=(".tsx",),
         language_attr="language_tsx",
         query_package="dirdiff",
@@ -369,53 +388,63 @@ _LANGUAGE_SPECS: tuple[_SyntaxLanguageSpec, ...] = (
     _SyntaxLanguageSpec(
         module_name="tree_sitter_rust",
         query_path="queries/highlights.scm",
+        regions=RegionSpec(query_path="queries/folds/rust.scm"),
         suffixes=(".rs",),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_c",
         query_path="queries/highlights.scm",
+        regions=RegionSpec(query_path="queries/folds/c.scm"),
         suffixes=(".c",),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_cpp",
         query_path="queries/highlights.scm",
+        regions=RegionSpec(query_path="queries/folds/cpp.scm"),
         suffixes=(".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"),
         base_query_package="tree_sitter_c",
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_bash",
         query_path="queries/highlights.scm",
+        regions=None,
         suffixes=(".sh", ".bash", ".zsh"),
         filenames=(".bashrc", ".zshrc"),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_css",
         query_path="queries/highlights.scm",
+        regions=RegionSpec(query_path="queries/folds/css.scm"),
         suffixes=(".css",),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_html",
         query_path="queries/highlights.scm",
+        regions=None,
         suffixes=(".html", ".htm", ".xhtml"),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_json",
         query_path="queries/highlights.scm",
+        regions=RegionSpec(query_path="queries/folds/json.scm"),
         suffixes=(".json",),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_markdown",
         query_path="queries/markdown/highlights.scm",
+        regions=RegionSpec(query_path="queries/folds/markdown.scm"),
         suffixes=(".md", ".markdown"),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_clojure",
         query_path="queries/highlights.scm",
+        regions=None,
         suffixes=(".clj", ".cljs", ".cljc", ".edn"),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_ocaml",
         query_path="queries/highlights/ocaml.scm",
+        regions=None,
         suffixes=(".ml",),
         language_attr="language_ocaml",
         query_package="dirdiff",
@@ -423,6 +452,7 @@ _LANGUAGE_SPECS: tuple[_SyntaxLanguageSpec, ...] = (
     _SyntaxLanguageSpec(
         module_name="tree_sitter_ocaml",
         query_path="queries/highlights/ocaml-interface.scm",
+        regions=None,
         suffixes=(".mli",),
         language_attr="language_ocaml_interface",
         query_package="dirdiff",
@@ -430,34 +460,51 @@ _LANGUAGE_SPECS: tuple[_SyntaxLanguageSpec, ...] = (
     _SyntaxLanguageSpec(
         module_name="tree_sitter_toml",
         query_path="queries/highlights.scm",
+        regions=RegionSpec(query_path="queries/folds/toml.scm"),
         suffixes=(".toml",),
         filenames=("pyproject.toml",),
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_yaml",
         query_path="queries/highlights.scm",
+        regions=RegionSpec(
+            query_path="queries/folds/yaml.scm",
+            starts_below=frozenset({"container"}),
+        ),
         suffixes=(".yaml", ".yml"),
     ),
 )
+
+
+def _language_for_path(path: str) -> _SyntaxLanguageSpec | None:
+    normalized = path.casefold()
+    basename = normalized.rsplit("/", 1)[-1]
+    for spec in _LANGUAGE_SPECS:
+        if basename in spec.filenames:
+            return spec
+        if any(normalized.endswith(suffix) for suffix in spec.suffixes):
+            return spec
+    return None
+
+
+def source_regions(path: str, text: str) -> tuple[SourceRegion, ...]:
+    """The regions of a text, each after the regions that hold it.
+
+    Empty for a language with no described regions.
+    """
+    spec = _language_for_path(path)
+    if spec is None or spec.regions is None:
+        return ()
+    return regions_in(spec.module_name, spec.language_attr, spec.regions, text)
 
 
 def highlight_lines_for_path(
     path: str | None,
     text: str,
 ) -> list[list[SyntaxSpan]] | None:
-    def _syntax_spec_for_path(path: str) -> _SyntaxLanguageSpec | None:
-        normalized = path.casefold()
-        basename = normalized.rsplit("/", 1)[-1]
-        for spec in _LANGUAGE_SPECS:
-            if basename in spec.filenames:
-                return spec
-            if any(normalized.endswith(suffix) for suffix in spec.suffixes):
-                return spec
-        return None
-
     if path is None:
         return None
-    spec = _syntax_spec_for_path(path)
+    spec = _language_for_path(path)
     if spec is None:
         return None
 
@@ -526,7 +573,7 @@ def _load_syntax_query_text(package_name: str, query_path: str) -> str:
 def _highlight_lines_with_spec(
     spec: _SyntaxLanguageSpec,
     text: str,
-) -> list[list[SyntaxSpan]] | None:
+) -> list[list[SyntaxSpan]]:
     def _classes_for_capture(
         capture_name: str,
     ) -> tuple[SyntaxClass, ...]:
@@ -540,16 +587,13 @@ def _highlight_lines_with_spec(
             classes.append(syntax_class)
         return tuple(classes)
 
-    try:
-        language, query = _load_syntax_language_query(
-            spec.module_name,
-            spec.language_attr,
-            spec.query_path,
-            spec.query_package,
-            spec.base_query_package,
-        )
-    except ImportError, AttributeError, FileNotFoundError, OSError, ValueError:
-        return None
+    language, query = _load_syntax_language_query(
+        spec.module_name,
+        spec.language_attr,
+        spec.query_path,
+        spec.query_package,
+        spec.base_query_package,
+    )
 
     parser = Parser(language)
     source_bytes = text.encode("utf-8")
@@ -768,7 +812,20 @@ def enrich_rows_for_display(
         right_path_hint,
         right_text,
     )
-    fold_hints = fold_hints_for_path(right_path_hint, right_text, rows)
+    right_language = (
+        None if right_path_hint is None else _language_for_path(right_path_hint)
+    )
+    right_fold_hints = (
+        []
+        if right_language is None or right_language.regions is None
+        else fold_hints(
+            right_language.module_name,
+            right_language.language_attr,
+            right_language.regions,
+            right_text,
+            rows,
+        )
+    )
     enriched_rows: list[DiffRow] = []
     hunk_count = 0
     previous_changed = False
@@ -838,6 +895,6 @@ def enrich_rows_for_display(
         "hunk_count": hunk_count,
         "rows": enriched_rows,
     }
-    if fold_hints != []:
-        payload["fold_hints"] = fold_hints
+    if right_fold_hints != []:
+        payload["fold_hints"] = right_fold_hints
     return payload

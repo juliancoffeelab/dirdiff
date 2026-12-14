@@ -1,0 +1,20 @@
+[
+  {
+    "end_row": 2,
+    "kind": "top_level",
+    "label": "2 unchanged imports",
+    "start_row": 0
+  },
+  {
+    "end_row": 8,
+    "kind": "function_like",
+    "label": "explicit Counter(int start) : value_(start) {",
+    "start_row": 6
+  },
+  {
+    "end_row": 17,
+    "kind": "function_like",
+    "label": "int peek() const {",
+    "start_row": 15
+  }
+]

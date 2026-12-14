@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import difflib
 import hashlib
-import importlib
 import json
 import logging
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
-
-from tree_sitter import Language, Node, Parser
 
 from dirdiff.change_source import CapturedLink
 from dirdiff.db import (
@@ -42,6 +39,7 @@ from dirdiff.formats import (
     media_ref,
     read_captured_link,
 )
+from dirdiff.rendering import source_regions
 from dirdiff.review.base import (
     CreateThread,
     FilePair,
@@ -92,7 +90,7 @@ class _Locator:
 
 
 @dataclass(frozen=True)
-class _SourceRegion:
+class _NamedRegion:
     source: bytes
     start_byte: int
     end_byte: int
@@ -126,56 +124,6 @@ class ReviewReadCache:
     bays: dict[str, dict[str, _ComposedBay]] = field(default_factory=dict)
 
 
-_ELIGIBLE_NODE_TYPES = frozenset(
-    {
-        "array",
-        "array_expression",
-        "arrow_function",
-        "block_mapping",
-        "block_sequence",
-        "class_declaration",
-        "class_definition",
-        "decorated_definition",
-        "dictionary",
-        "enum_item",
-        "function_declaration",
-        "function_definition",
-        "function_expression",
-        "function_item",
-        "generator_function_declaration",
-        "impl_item",
-        "interface_declaration",
-        "keyframes_statement",
-        "list",
-        "media_statement",
-        "method_definition",
-        "object",
-        "pair",
-        "rule_set",
-        "set",
-        "struct_item",
-        "supports_statement",
-        "table",
-        "table_array_element",
-        "trait_item",
-        "tuple",
-    }
-)
-
-_LANGUAGES: tuple[tuple[tuple[str, ...], str, str], ...] = (
-    ((".py", ".pyi", ".pyw"), "tree_sitter_python", "language"),
-    ((".js", ".jsx", ".mjs", ".cjs"), "tree_sitter_javascript", "language"),
-    ((".ts", ".mts", ".cts"), "tree_sitter_typescript", "language_typescript"),
-    ((".tsx",), "tree_sitter_typescript", "language_tsx"),
-    ((".rs",), "tree_sitter_rust", "language"),
-    ((".css",), "tree_sitter_css", "language"),
-    ((".json",), "tree_sitter_json", "language"),
-    ((".toml",), "tree_sitter_toml", "language"),
-    ((".yaml", ".yml"), "tree_sitter_yaml", "language"),
-    ((".md", ".markdown"), "tree_sitter_markdown", "language"),
-)
-
-
 def file_pair(file: SnapshotFileRecord) -> FilePair:
     return FilePair(
         file.left.map(lambda side: side.repository_path),
@@ -200,71 +148,34 @@ def _path_hint(file: SnapshotFileRecord, side: Literal["left", "right"]) -> str:
 
 
 @lru_cache(maxsize=3)
-def _regions_for_source(path: str, text: str) -> tuple[_SourceRegion, ...]:
-    def parser_for_path() -> Optional[Parser]:
-        lower = path.lower()
-        for suffixes, module_name, attribute in _LANGUAGES:
-            if not lower.endswith(suffixes):
-                continue
-            module = importlib.import_module(module_name)
-            factory = getattr(module, attribute)
-            return Parser(Language(factory()))
-        return None
+def _regions_for_source(path: str, text: str) -> tuple[_NamedRegion, ...]:
+    """The whole text, then each region its language's query finds in it.
 
-    def node_name(node: Node, source: bytes) -> Optional[str]:
-        name = node.child_by_field_name("name")
-        if name is None:
-            return None
-        value = source[name.start_byte : name.end_byte].decode().strip()
-        return value if value != "" else None
-
-    def eligible_ancestors(node: Node, source: bytes) -> tuple[_Segment, ...]:
-        ancestors: list[Node] = []
-        current: Optional[Node] = node
-        while current is not None:
-            if current.type in _ELIGIBLE_NODE_TYPES:
-                ancestors.append(current)
-            current = current.parent
-        ancestors.reverse()
-        return tuple(
-            _Segment(item.type, node_name(item, source)) for item in ancestors
-        )
-
-    def line_span(node: Node) -> tuple[int, int]:
-        start = node.start_point.row + 1
-        end = node.end_point.row + (1 if node.end_point.column > 0 else 0)
-        return start, max(start, end)
-
+    A region's segments name it and every region holding it, outermost
+    first.
+    """
     source = text.encode("utf-8")
-    parser = parser_for_path()
-    if parser is None:
-        line_count = max(1, len(text.splitlines()))
-        return (_SourceRegion(source, 0, len(source), 1, line_count, ()),)
-    root = parser.parse(source).root_node
     regions = [
-        _SourceRegion(
-            source,
-            root.start_byte,
-            root.end_byte,
-            *line_span(root),
-            (),
+        _NamedRegion(
+            source, 0, len(source), 1, max(1, len(text.splitlines())), ()
         )
     ]
-    stack = list(reversed(root.children))
-    while stack != []:
-        node = stack.pop()
-        stack.extend(reversed(node.children))
-        if node.type not in _ELIGIBLE_NODE_TYPES:
-            continue
-        start_line, end_line = line_span(node)
+    for region in source_regions(path, text):
+        holder = (
+            ()
+            if region.parent is None
+            # A region follows the ones holding it, and the whole text
+            # takes the first place.
+            else regions[region.parent + 1].segments
+        )
         regions.append(
-            _SourceRegion(
+            _NamedRegion(
                 source,
-                node.start_byte,
-                node.end_byte,
-                start_line,
-                end_line,
-                eligible_ancestors(node, source),
+                region.start_byte,
+                region.end_byte,
+                region.start_line,
+                region.end_line,
+                (*holder, _Segment(region.node_type, region.name)),
             )
         )
     return tuple(regions)
@@ -1109,7 +1020,7 @@ def _origin_record(
 ) -> tuple[RangePlacement, _Locator]:
     def origin_region(
         path: str, text: str, selected: LineRange
-    ) -> _SourceRegion:
+    ) -> _NamedRegion:
         line_count = len(text.splitlines())
         if selected.end_line > line_count:
             raise ReviewError(

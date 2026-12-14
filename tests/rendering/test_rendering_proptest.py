@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -13,9 +14,26 @@ from dirdiff.formats.base import try_decode_text
 from dirdiff.rendering import (
     SyntaxClass,
     enrich_rows_for_display,
+    source_regions,
 )
-from dirdiff.rendering.base import SyntaxSpan, weave_decorated_parts
+from dirdiff.rendering.base import (
+    _LANGUAGE_SPECS,
+    SyntaxSpan,
+    highlight_lines_for_path,
+    weave_decorated_parts,
+)
 from dirdiff.util import Ok
+
+
+@pytest.mark.parametrize(
+    "suffix", [spec.suffixes[0] for spec in _LANGUAGE_SPECS]
+)
+def test_every_language_entry_loads(suffix: str) -> None:
+    # Both calls import the grammar and compile the entry's query before they
+    # look at the text.
+    path = f"x{suffix}"
+    assert highlight_lines_for_path(path, "") is not None
+    source_regions(path, "")
 
 
 @given(

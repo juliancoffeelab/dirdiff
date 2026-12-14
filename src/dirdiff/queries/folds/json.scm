@@ -1,4 +1,7 @@
 [
   (object)
   (array)
-] @fold
+] @fold.container
+
+(pair
+  key: (_) @anchor.label) @anchor

@@ -3,6 +3,7 @@ from dirdiff.rendering.base import (
     FoldHint,
     SyntaxClass,
     enrich_rows_for_display,
+    source_regions,
 )
 
 __all__ = [
@@ -10,4 +11,5 @@ __all__ = [
     "FoldHint",
     "SyntaxClass",
     "enrich_rows_for_display",
+    "source_regions",
 ]

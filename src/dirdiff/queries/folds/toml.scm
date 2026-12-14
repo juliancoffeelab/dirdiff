@@ -1,3 +1,9 @@
-(table) @fold
+(table) @fold.container
 
-(array) @fold
+(array) @anchor
+
+(pair
+  .
+  (_) @anchor.label) @anchor
+
+(table_array_element) @anchor
