@@ -592,10 +592,12 @@ def _excerpt(
 def build_original_excerpt(
     origin: RangePlacement,
     origin_file: SnapshotFileRecord,
-    label: str,
     cache: ReviewReadCache,
 ) -> ReviewExcerptView:
-    """The origin's lines in its Snapshot's own left → right diff."""
+    """The origin's lines in its Snapshot's own left → right diff.
+
+    It carries no label: that diff is the one the Thread's Snapshot shows.
+    """
     # The origin bay's two sides are the Snapshot's own text, so no diff
     # engine takes part; `bays()` reads decoded text without a renderer.
     origin_bay = _selected_bay(
@@ -629,7 +631,7 @@ def build_original_excerpt(
             selected.start_line,
             selected.end_line,
         ),
-        label=label,
+        label=None,
     )
     return excerpt
 

@@ -609,12 +609,6 @@ class Thread:
         withheld: its diff is against code this Snapshot does not hold.
         """
 
-        def sides_label(snapshot_key: str) -> str:
-            """Names a Snapshot's own left → right diff by its labels."""
-            meta = self._database.snapshot_meta(self._identity, snapshot_key)
-            assert meta is not None, "a Thread's Snapshot has its labels"
-            return f"{meta.left_label} → {meta.right_label}"
-
         _placement, origin = self._records()
         actions = self._actions()
         state, attention, comments = fold_actions(actions, self._profiles)
@@ -633,7 +627,6 @@ class Thread:
             origin_target["excerpt"] = build_original_excerpt(
                 origin,
                 files.origin_file,
-                sides_label(origin.snapshot_id),
                 files.cache,
             )
         if self._pieces != ():
@@ -679,12 +672,16 @@ class Thread:
                         FilePair(maybe(left), maybe(right)): file
                         for (left, right), file in lookup.value.items()
                     }
+                meta = self._database.snapshot_meta(self._identity, current_key)
+                assert meta is not None, "a Thread's Snapshot has its labels"
                 comment_by_id[reply[0].comment_id]["change"] = (
                     build_reply_change(
                         tuple(reply),
                         files=files.piece_files,
                         earlier_files=earlier_files,
-                        label=sides_label(current_key),
+                        # Names the Snapshot's own left → right diff, for a
+                        # piece in a File the earlier Snapshot has no text of.
+                        label=f"{meta.left_label} → {meta.right_label}",
                         cache=files.cache,
                     )
                 )

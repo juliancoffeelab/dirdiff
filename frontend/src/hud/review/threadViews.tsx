@@ -922,7 +922,7 @@ function DiffHunkView(props: {
   return (
     <pre class="review-excerpt">
       <span class="review-excerpt-header">
-        {[props.hunk.path, ...props.hunk.structure].join(" › ")}
+        <span>{[props.hunk.path, ...props.hunk.structure].join(" › ")}</span>
         <Show when={props.hunk.label}>
           {(label) => <span class="review-excerpt-label">{label()}</span>}
         </Show>

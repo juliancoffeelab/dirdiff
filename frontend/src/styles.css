@@ -2192,7 +2192,9 @@ h1 {
 }
 
 .review-excerpt-header {
-  display: block;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
   padding: 0 6px 3px;
   color: var(--ink-muted);
   overflow-wrap: anywhere;
@@ -2200,8 +2202,8 @@ h1 {
 }
 
 .review-excerpt-label {
-  margin-left: 8px;
   color: var(--ink-faint);
+  text-align: right;
 }
 
 .review-excerpt-removed {
