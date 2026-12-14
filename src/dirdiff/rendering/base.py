@@ -51,6 +51,7 @@ type SyntaxClass = Literal[
     "ts-constant-numeric-float",
     "ts-constant-numeric-integer",
     "ts-constructor",
+    "ts-delimiter",
     "ts-embedded",
     "ts-escape",
     "ts-function",
@@ -58,6 +59,7 @@ type SyntaxClass = Literal[
     "ts-function-macro",
     "ts-function-method",
     "ts-function-method-private",
+    "ts-function-special",
     "ts-import",
     "ts-keyframes",
     "ts-keyword",
@@ -317,6 +319,9 @@ class _SyntaxLanguageSpec:
     filenames: tuple[str, ...] = ()
     language_attr: str = "language"
     query_package: str | None = None
+    # A grammar that extends another ships only its own patterns; the base
+    # grammar's package holds the rest, at the same path.
+    base_query_package: str | None = None
 
 
 _SpanPriority = tuple[int, int, int]
@@ -365,6 +370,17 @@ _LANGUAGE_SPECS: tuple[_SyntaxLanguageSpec, ...] = (
         module_name="tree_sitter_rust",
         query_path="queries/highlights.scm",
         suffixes=(".rs",),
+    ),
+    _SyntaxLanguageSpec(
+        module_name="tree_sitter_c",
+        query_path="queries/highlights.scm",
+        suffixes=(".c",),
+    ),
+    _SyntaxLanguageSpec(
+        module_name="tree_sitter_cpp",
+        query_path="queries/highlights.scm",
+        suffixes=(".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"),
+        base_query_package="tree_sitter_c",
     ),
     _SyntaxLanguageSpec(
         module_name="tree_sitter_bash",
@@ -452,6 +468,7 @@ def _load_syntax_language_query(
     language_attr: str,
     query_path: str,
     query_package: str | None,
+    base_query_package: str | None,
 ) -> tuple[Language, Query]:
     module = importlib.import_module(module_name)
     language_factory = getattr(module, language_attr)
@@ -459,6 +476,14 @@ def _load_syntax_language_query(
     query_text = _load_syntax_query_text(
         query_package or module_name, query_path
     )
+    if base_query_package is not None:
+        # The base comes first so the grammar's own captures take precedence.
+        query_text = "\n".join(
+            [
+                _load_syntax_query_text(base_query_package, query_path),
+                query_text,
+            ]
+        )
     query = Query(language, query_text)
     return language, query
 
@@ -519,6 +544,7 @@ def _highlight_lines_with_spec(
             spec.language_attr,
             spec.query_path,
             spec.query_package,
+            spec.base_query_package,
         )
     except ImportError, AttributeError, FileNotFoundError, OSError, ValueError:
         return None
