@@ -952,9 +952,7 @@ def _load_language_query(
         files("dirdiff").joinpath(query_path).read_text(encoding="utf-8"),
     )
     captures = frozenset(
-        query.capture_name(index)
-        # The stub declares this property as a method.
-        for index in range(query.capture_count)  # type: ignore[call-overload]
+        query.capture_name(index) for index in range(query.capture_count)
     )
     unknown = captures - _FOLD_CAPTURES.keys() - _OTHER_CAPTURES
     assert unknown == frozenset(), f"{query_path} captures unknown {unknown}"
