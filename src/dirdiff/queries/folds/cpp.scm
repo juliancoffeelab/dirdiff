@@ -1,18 +1,39 @@
 (function_definition
   declarator: (function_declarator
-    declarator: (_) @fold.label)
+    declarator: [
+      (identifier)
+      (field_identifier)
+      (qualified_identifier)
+      (destructor_name)
+      (operator_name)
+      (template_function)
+    ] @fold.label)
   body: (compound_statement) @fold.function)
 
 (function_definition
   declarator: (pointer_declarator
     declarator: (function_declarator
-      declarator: (_) @fold.label))
+      declarator: [
+        (identifier)
+        (field_identifier)
+        (qualified_identifier)
+        (destructor_name)
+        (operator_name)
+        (template_function)
+      ] @fold.label))
   body: (compound_statement) @fold.function)
 
 (function_definition
   declarator: (reference_declarator
     (function_declarator
-      declarator: (_) @fold.label))
+      declarator: [
+        (identifier)
+        (field_identifier)
+        (qualified_identifier)
+        (destructor_name)
+        (operator_name)
+        (template_function)
+      ] @fold.label))
   body: (compound_statement) @fold.function)
 
 (function_definition
