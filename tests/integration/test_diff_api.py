@@ -268,15 +268,14 @@ def test_historical_file_review_migration_never_reads_captured_text(
                     placements.c.start_line,
                     placements.c.end_line,
                     placements.c.outdated_reason,
-                    placements.c.private_locator,
                 ).order_by(placements.c.thread_id)
             )
         ]
 
     assert migrated == [
-        ("file-start", "right", None, None, None, None),
-        ("file-start", "left", None, None, None, None),
-        ("file-start", "right", None, None, None, None),
+        ("file-start", "right", None, None, None),
+        ("file-start", "left", None, None, None),
+        ("file-start", "right", None, None, None),
     ]
     client = TestClient(
         create_app(

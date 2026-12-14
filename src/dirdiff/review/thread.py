@@ -1425,7 +1425,6 @@ def apply_review_batch(
                                 command.thread_id.hex, room_snapshot
                             ),
                             room_snapshot == snapshot_key,
-                            None,
                         )
                         for room_snapshot in room_snapshots
                     )

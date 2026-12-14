@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import difflib
 import hashlib
-import json
 import logging
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -77,16 +76,6 @@ LOGGER = logging.getLogger(__name__)
 class _Segment:
     node_type: str
     name: Optional[str]
-
-
-@dataclass(frozen=True)
-class _Locator:
-    # Byte offsets index the UTF-8 encoded bay-side text; the hash covers
-    # exactly that slice.
-    region_hash: bytes
-    region_start_byte: int
-    region_end_byte: int
-    segments: tuple[_Segment, ...]
 
 
 @dataclass(frozen=True)
@@ -290,109 +279,9 @@ def _selected_bay(
     return bay
 
 
-def _locator_of(payload: bytes, *, side: Literal["left", "right"]) -> _Locator:
-    try:
-        value = json.loads(payload)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise AssertionError("private locator is not valid JSON") from exc
-    assert isinstance(value, dict), "private locator must be an object"
-    assert set(value) == {
-        "side",
-        "region_hash",
-        "region_start_byte",
-        "region_end_byte",
-        "segments",
-    }, "invalid private locator fields"
-    assert value["side"] == side, "private locator side disagrees with origin"
-    hash_value = value["region_hash"]
-    assert isinstance(hash_value, str) and len(hash_value) == 64
-    assert all(character in "0123456789abcdef" for character in hash_value)
-    start_value = value["region_start_byte"]
-    end_value = value["region_end_byte"]
-    assert type(start_value) is int and type(end_value) is int
-    assert 0 <= start_value < end_value
-    segment_values = value["segments"]
-    assert isinstance(segment_values, list), "private segments must be a list"
-    segments: list[_Segment] = []
-    for segment in segment_values:
-        assert isinstance(segment, dict) and set(segment) == {
-            "node_type",
-            "name",
-        }, "invalid private segment"
-        assert (
-            isinstance(segment["node_type"], str)
-            and segment["node_type"].strip() != ""
-        )
-        assert segment["name"] is None or (
-            isinstance(segment["name"], str) and segment["name"].strip() != ""
-        )
-        segments.append(_Segment(segment["node_type"], segment["name"]))
-    locator = _Locator(
-        region_hash=bytes.fromhex(hash_value),
-        region_start_byte=start_value,
-        region_end_byte=end_value,
-        segments=tuple(segments),
-    )
-    assert len(locator.region_hash) == 32
-    return locator
-
-
-def _locator_bytes(
-    locator: _Locator, *, side: Literal["left", "right"]
-) -> bytes:
-    return json.dumps(
-        {
-            "side": side,
-            "region_hash": locator.region_hash.hex(),
-            "region_start_byte": locator.region_start_byte,
-            "region_end_byte": locator.region_end_byte,
-            "segments": [
-                {"node_type": segment.node_type, "name": segment.name}
-                for segment in locator.segments
-            ],
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
-
-
-def _verify_locator(
-    placement: RangePlacement, locator: _Locator, *, text: str
-) -> None:
-    source = text.encode()
-    assert locator.region_end_byte <= len(source), (
-        "private locator byte span exceeds its immutable origin source"
-    )
-    origin_slice = source[locator.region_start_byte : locator.region_end_byte]
-    assert hashlib.sha256(origin_slice).digest() == locator.region_hash, (
-        "private locator hash disagrees with its immutable origin region"
-    )
-    origin_region_start = source[: locator.region_start_byte].count(b"\n") + 1
-    origin_region_prefix = source[: locator.region_end_byte]
-    origin_region_end = origin_region_prefix.count(b"\n") + (
-        0 if origin_region_prefix.endswith(b"\n") else 1
-    )
-    assert origin_region_start <= placement.start_line <= placement.end_line
-    assert placement.end_line <= origin_region_end
-
-
-def _record_of(
-    placement: Placement,
-    *,
-    is_origin: bool,
-    locator: Optional[_Locator],
-) -> ReviewThreadRecord:
-    private_locator = None
-    if locator is not None:
-        assert isinstance(placement, RangePlacement)
-        private_locator = _locator_bytes(locator, side=placement.side)
-    return ReviewThreadRecord(placement, is_origin, private_locator)
-
-
 def _derive_record(
     *,
     origin: RangePlacement | FileStartPlacement,
-    locator: Optional[_Locator],
     origin_file: SnapshotFileRecord,
     target_snapshot_id: str,
     target_files_by_pair: dict[FilePair, SnapshotFileRecord],
@@ -414,7 +303,6 @@ def _derive_record(
             thread_id=origin.thread_id, snapshot_id=target_snapshot_id
         )
     if isinstance(origin, FileStartPlacement):
-        assert locator is None, "a File-start origin retains no coordinates"
         assert origin.outdated_reason is None
         selected_side = (
             target_file.left if origin.side == "left" else target_file.right
@@ -434,16 +322,33 @@ def _derive_record(
     # composing them again yields it. A lookup that fails here means the Room
     # disagrees with itself, and raising is the honest report of that.
     origin_side = origin.side
-    origin_bay_text = _selected_bay(
+    origin_bay = _selected_bay(
         origin_file,
         side=origin_side,
         bay_key=target_bay_key,
         cache=cache,
-    ).text_for(origin_side)
-    assert origin_bay_text is not None
-    origin_text = origin_bay_text
-    assert locator is not None, "a range origin retains its coordinates"
-    _verify_locator(origin, locator, text=origin_text)
+    )
+    origin_text = origin_bay.text_for(origin_side)
+    assert origin_text is not None
+    # The origin's Snapshot never changes, so the region the Thread was
+    # written in is found again from its lines each time: the smallest one
+    # holding them, the whole text when no region does.
+    origin_region = min(
+        (
+            region
+            for region in _regions_for_source(
+                origin_bay.hint_for(origin_side)
+                or _path_hint(origin_file, origin_side),
+                origin_text,
+            )
+            if region.start_line <= origin.start_line
+            and region.end_line >= origin.end_line
+        ),
+        key=lambda region: (
+            region.end_byte - region.start_byte,
+            region.segments == (),
+        ),
+    )
     # A File whose capture failed retains dirdiff's placeholder text, not the
     # File's own bytes, so every coordinate it could offer describes something
     # dirdiff wrote. The Thread therefore lands nowhere, which is the damage
@@ -493,23 +398,20 @@ def _derive_record(
     candidates = [
         region
         for region in _regions_for_source(path, text)
-        if region.segments == locator.segments
+        if region.segments == origin_region.segments
     ]
     matching = [
         region
         for region in candidates
-        if hashlib.sha256(
-            region.source[region.start_byte : region.end_byte]
-        ).digest()
-        == locator.region_hash
+        if region.source[region.start_byte : region.end_byte]
+        == origin_region.source[
+            origin_region.start_byte : origin_region.end_byte
+        ]
     ]
     if len(matching) == 1:
         candidate = matching[0]
-        origin_region_start = (
-            origin_text.encode()[: locator.region_start_byte].count(b"\n") + 1
-        )
-        start_offset = origin.start_line - origin_region_start
-        end_offset = origin.end_line - origin_region_start
+        start_offset = origin.start_line - origin_region.start_line
+        end_offset = origin.end_line - origin_region.start_line
         return RangePlacement(
             thread_id=origin.thread_id,
             snapshot_id=target_snapshot_id,
@@ -890,7 +792,6 @@ def derive_room_threads(
                 ReviewThreadRecord(
                     ReviewScopePlacement(origin.thread_id, target_snapshot.id),
                     False,
-                    None,
                 )
             )
             continue
@@ -923,7 +824,6 @@ def derive_room_threads(
         tuple[
             tuple[str, str, str, str, str],
             RangePlacement | FileStartPlacement,
-            Optional[_Locator],
             SnapshotFileRecord,
         ]
     ] = []
@@ -934,14 +834,9 @@ def derive_room_threads(
         assert isinstance(origin, (RangePlacement, FileStartPlacement)), (
             "a discussion origin is a stored range or File-start row"
         )
-        # Derivation is the only reader of private coordinates, so this is the
-        # one place that decodes them; reads never pay for it.
         latest_piece = latest_first_pieces.get(origin.thread_id)
         if latest_piece is not None:
             piece = latest_piece.piece
-            assert piece.private_locator is not None, (
-                "a first piece keeps region coordinates"
-            )
             origin = RangePlacement(
                 thread_id=origin.thread_id,
                 snapshot_id=latest_piece.snapshot_id,
@@ -952,14 +847,6 @@ def derive_room_threads(
                 end_line=piece.end_line,
                 outdated_reason=None,
             )
-            private_locator: Optional[bytes] = piece.private_locator
-        else:
-            private_locator = record.private_locator
-        locator = (
-            None
-            if private_locator is None
-            else _locator_of(private_locator, side=origin.side)
-        )
         origin_file = origin_files[
             (origin.snapshot_id, origin.snapshot_file_id)
         ]
@@ -978,14 +865,13 @@ def derive_room_threads(
                     origin.thread_id,
                 ),
                 origin,
-                locator,
                 origin_file,
             )
         )
     # Adjacent target sources stay resident in the three-entry region cache.
     grouped_origins.sort(key=lambda item: item[0])
     placements: list[ReviewThreadRecord] = []
-    for _group, origin, locator, origin_file in grouped_origins:
+    for _group, origin, origin_file in grouped_origins:
         # An origin already addressing the target Snapshot is its own placement
         # there and needs no derivation.
         is_origin = origin.snapshot_id == target_snapshot.id
@@ -994,20 +880,13 @@ def derive_room_threads(
             if is_origin
             else _derive_record(
                 origin=origin,
-                locator=locator,
                 origin_file=origin_file,
                 target_snapshot_id=target_snapshot.id,
                 target_files_by_pair=target_files_by_pair,
                 cache=cache,
             )
         )
-        placements.append(
-            _record_of(
-                placed,
-                is_origin=is_origin,
-                locator=locator if is_origin else None,
-            )
-        )
+        placements.append(ReviewThreadRecord(placed, is_origin))
     return (*placements, *review_scope)
 
 
@@ -1017,35 +896,7 @@ def _origin_record(
     snapshot_id: str,
     file: SnapshotFileRecord,
     cache: ReviewReadCache,
-) -> tuple[RangePlacement, _Locator]:
-    def origin_region(
-        path: str, text: str, selected: LineRange
-    ) -> _NamedRegion:
-        line_count = len(text.splitlines())
-        if selected.end_line > line_count:
-            raise ReviewError(
-                "invalid_target",
-                "Review range exceeds the selected rendered text.",
-            )
-        candidates = [
-            region
-            for region in _regions_for_source(path, text)
-            if region.start_line <= selected.start_line
-            and region.end_line >= selected.end_line
-        ]
-        if candidates == []:
-            raise ReviewError(
-                "invalid_target",
-                "Review range has no containing text region.",
-            )
-        return min(
-            candidates,
-            key=lambda region: (
-                region.end_byte - region.start_byte,
-                region.segments == (),
-            ),
-        )
-
+) -> RangePlacement:
     # The bay must be one composition actually produced for this File. A
     # File that composes no such bay cannot carry the target, which is what
     # rejects an ordinary target against a notebook and any stale key alike.
@@ -1066,28 +917,20 @@ def _origin_record(
         )
     text = selected.text_for(target.side)
     assert text is not None, "selected bay text was already required"
-    path = selected.hint_for(target.side) or _path_hint(file, target.side)
-    region = origin_region(path, text, target.range)
-    locator = _Locator(
-        region_hash=hashlib.sha256(
-            region.source[region.start_byte : region.end_byte]
-        ).digest(),
-        region_start_byte=region.start_byte,
-        region_end_byte=region.end_byte,
-        segments=region.segments,
-    )
-    return (
-        RangePlacement(
-            thread_id=thread_id,
-            snapshot_id=snapshot_id,
-            snapshot_file_id=file.id,
-            bay_key=target.bay_key,
-            side=target.side,
-            start_line=target.range.start_line,
-            end_line=target.range.end_line,
-            outdated_reason=None,
-        ),
-        locator,
+    if target.range.end_line > len(text.splitlines()):
+        raise ReviewError(
+            "invalid_target",
+            "Review range exceeds the selected rendered text.",
+        )
+    return RangePlacement(
+        thread_id=thread_id,
+        snapshot_id=snapshot_id,
+        snapshot_file_id=file.id,
+        bay_key=target.bay_key,
+        side=target.side,
+        start_line=target.range.start_line,
+        end_line=target.range.end_line,
+        outdated_reason=None,
     )
 
 
@@ -1109,11 +952,11 @@ def plan_thread_creation(
         )
     validate_comment_body(command.body)
     profile_id = command.author.profile_id
-    origin, locator = _origin_record(
+    origin = _origin_record(
         command.thread_id.hex, command.target, snapshot_id, target_file, cache
     )
     return (
-        (_record_of(origin, is_origin=True, locator=locator),),
+        (ReviewThreadRecord(origin, True),),
         ReviewActionInput(
             operation_id=command.operation_id.hex,
             thread_id=command.thread_id.hex,
@@ -1169,11 +1012,8 @@ def plan_pieces(
         target = TextTarget(
             piece.file, FLATFILE_BAY_KEY, piece.side, piece.range
         )
-        # The first piece keeps region coordinates, as a Thread origin does;
-        # `_origin_record` also refuses a range beyond the text.
-        _placement, locator = _origin_record(
-            thread_id, target, snapshot_id, target_file, cache
-        )
+        # Only for its refusal of a range beyond the text.
+        _origin_record(thread_id, target, snapshot_id, target_file, cache)
         planned.append(
             ReviewPieceInput(
                 position=position,
@@ -1182,11 +1022,6 @@ def plan_pieces(
                 start_line=piece.range.start_line,
                 end_line=piece.range.end_line,
                 note=piece.note,
-                private_locator=(
-                    _locator_bytes(locator, side=piece.side)
-                    if position == 0
-                    else None
-                ),
             )
         )
     return tuple(planned)

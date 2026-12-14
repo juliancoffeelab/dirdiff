@@ -17,7 +17,6 @@ _RANGE = {
     "start_line": 4,
     "end_line": 9,
     "outdated_reason": None,
-    "private_locator": b"\x01\x02",
 }
 
 _ACTION = {
@@ -47,12 +46,8 @@ _ACTION = {
         pytest.param({"end_line": 3}, id="range-ending-before-start"),
         pytest.param({"end_line": None}, id="range-without-end"),
         pytest.param(
-            {"outdated_reason": "bay_not_found", "private_locator": None},
+            {"outdated_reason": "bay_not_found"},
             id="range-with-a-bay-start-reason",
-        ),
-        pytest.param(
-            {"outdated_reason": "region_changed"},
-            id="outdated-range-keeping-its-locator",
         ),
         pytest.param(
             {
@@ -60,7 +55,6 @@ _ACTION = {
                 "start_line": None,
                 "end_line": None,
                 "outdated_reason": None,
-                "private_locator": None,
             },
             # SQL's `outdated_reason IN (...)` yields NULL for a NULL reason,
             # which a SQLite CHECK admits; the old constraint needed a separate
@@ -72,25 +66,14 @@ _ACTION = {
             {
                 "target_kind": "bay-start",
                 "outdated_reason": "region_not_found",
-                "private_locator": None,
             },
             id="bay-start-keeping-a-line-span",
-        ),
-        pytest.param(
-            {
-                "target_kind": "bay-start",
-                "start_line": None,
-                "end_line": None,
-                "outdated_reason": "region_not_found",
-            },
-            id="bay-start-keeping-its-locator",
         ),
         pytest.param(
             {
                 "target_kind": "file-start",
                 "start_line": None,
                 "end_line": None,
-                "private_locator": None,
             },
             id="file-start-naming-a-bay",
         ),
@@ -101,7 +84,6 @@ _ACTION = {
                 "start_line": None,
                 "end_line": None,
                 "outdated_reason": "region_changed",
-                "private_locator": None,
             },
             id="file-start-with-a-range-reason",
         ),
@@ -111,7 +93,6 @@ _ACTION = {
                 "bay_key": None,
                 "start_line": None,
                 "end_line": None,
-                "private_locator": None,
             },
             id="placement-on-a-file-without-a-kind",
         ),
@@ -122,7 +103,6 @@ _ACTION = {
                 "start_line": None,
                 "end_line": None,
                 "outdated_reason": "file_missing",
-                "private_locator": None,
             },
             id="file-missing-still-naming-a-target",
         ),
@@ -134,7 +114,6 @@ _ACTION = {
                 "side": None,
                 "start_line": None,
                 "end_line": None,
-                "private_locator": None,
             },
             id="file-missing-without-its-reason",
         ),

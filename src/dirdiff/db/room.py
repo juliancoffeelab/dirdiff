@@ -456,9 +456,6 @@ class ReviewThreadPlacement(TableBase):
             ]
         ]
     ] = mapped_column(String, nullable=True)
-    private_locator: Mapped[Optional[bytes]] = mapped_column(
-        LargeBinary, nullable=True
-    )
 
 
 Index("ix_review_thread_placement_snapshot", ReviewThreadPlacement.snapshot_id)
@@ -599,10 +596,6 @@ class ReviewPiece(TableBase):
             column("note").is_(None) | (func.length(column("note")) > 0),
             name="ck_review_piece_note",
         ),
-        CheckConstraint(
-            column("private_locator").is_(None) | (column("position") == 0),
-            name="ck_review_piece_locator",
-        ),
     )
     operation_id: Mapped[str] = mapped_column(
         ForeignKey("review_action.operation_id", name="fk_review_piece_action"),
@@ -619,11 +612,6 @@ class ReviewPiece(TableBase):
     start_line: Mapped[int] = mapped_column(Integer, nullable=False)
     end_line: Mapped[int] = mapped_column(Integer, nullable=False)
     note: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    # The first piece's region coordinates, as a Thread origin keeps them: a
-    # later Snapshot places the Thread's marker from them.
-    private_locator: Mapped[Optional[bytes]] = mapped_column(
-        LargeBinary, nullable=True
-    )
 
 
 class Attachment(TableBase):
@@ -926,7 +914,6 @@ Placement = (
 class ReviewThreadRecord:
     placement: Placement
     is_origin: bool
-    private_locator: bytes | None
 
     def __post_init__(self) -> None:
         assert isinstance(
@@ -940,13 +927,6 @@ class ReviewThreadRecord:
                 ReviewScopePlacement,
             ),
         ), "Thread record requires a placement variant"
-        assert self.private_locator is None or isinstance(
-            self.private_locator, bytes
-        ), "private coordinates must be bytes"
-        assert self.private_locator is None or (
-            isinstance(self.placement, RangePlacement)
-            and self.placement.outdated_reason is None
-        ), "only a current range placement retains private coordinates"
 
 
 @dataclass(frozen=True)
@@ -1077,7 +1057,6 @@ class ReviewPieceInput:
     start_line: int
     end_line: int
     note: Optional[str]
-    private_locator: Optional[bytes]
 
     def __post_init__(self) -> None:
         assert self.position >= 0
@@ -1087,9 +1066,6 @@ class ReviewPieceInput:
         assert self.side in {"left", "right"}
         assert 1 <= self.start_line <= self.end_line
         assert self.note is None or self.note.strip() != ""
-        assert self.private_locator is None or self.position == 0, (
-            "only the first piece keeps region coordinates"
-        )
 
 
 @dataclass(frozen=True)
@@ -1146,7 +1122,6 @@ class _ReviewThreadInsertValues(TypedDict):
         ]
         | None
     )
-    private_locator: bytes | None
 
 
 class _ReviewActionInsertValues(TypedDict):
@@ -1192,7 +1167,6 @@ class RoomStore:
             "start_line": None,
             "end_line": None,
             "outdated_reason": None,
-            "private_locator": record.private_locator,
         }
         match placement:
             case RangePlacement():
@@ -1382,9 +1356,7 @@ class RoomStore:
                     placement.thread_id, placement.snapshot_id
                 )
             )
-        return ReviewThreadRecord(
-            location, is_origin, placement.private_locator
-        )
+        return ReviewThreadRecord(location, is_origin)
 
     @staticmethod
     def _action_record(action: ReviewAction) -> ReviewActionRecord:
@@ -3078,7 +3050,6 @@ class RoomStore:
                             "start_line": piece.start_line,
                             "end_line": piece.end_line,
                             "note": piece.note,
-                            "private_locator": piece.private_locator,
                         }
                         for operation_id, piece in pieces
                     ],
@@ -3123,7 +3094,6 @@ class RoomStore:
                         start_line=piece.start_line,
                         end_line=piece.end_line,
                         note=piece.note,
-                        private_locator=piece.private_locator,
                     ),
                     thread_id=thread_id,
                     operation_id=piece.operation_id,

@@ -10,8 +10,6 @@ a read sees. Placement and its ordering with publication are in
 - A Thread on a File whose capture failed lands as `file_unreadable`, with no
   code location.
 - `bay-lost` has a bay to mark and navigate to; `side-lost` has none.
-- Private source coordinates never cross the HTTP, frontend, draft or cache
-  boundaries.
 - Markers use only coordinates the backend stored; the frontend mints no bay
   key.
 
