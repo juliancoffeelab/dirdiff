@@ -5807,9 +5807,12 @@ h1 {
   font-size: 11px;
 }
 
+/* The hit stroke covers the drawn one. Firefox hit-tests a dashed stroke
+   dash by dash, which at Fit costs tens of milliseconds per pointer move. */
 .structure-edge {
   fill: none;
   stroke-width: 2;
+  pointer-events: none;
 }
 
 .structure-edge.added {
