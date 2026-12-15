@@ -10,6 +10,7 @@ import {
   createMemo,
   createSignal,
   createUniqueId,
+  on,
   onCleanup,
   onMount,
   type JSX,
@@ -126,6 +127,10 @@ type ToggleAnchor =
 
 // How many boxes the first layout opens blocks up to.
 const START_BUDGET = 10;
+
+// How many placed graphs stay kept. A fully open graph of about 9,000 SVG
+// elements weighs about 1 MB, so the kept ones stay within tens of MB.
+const KEPT_LAYOUTS = 32;
 
 // The header's engine choice; sem is the one structure engine, so there is
 // nothing to change it to.
@@ -338,6 +343,13 @@ function StructureGraph(props: {
     buildBlockTree(props.structure, props.fileIndexes),
   );
 
+  // Placed graphs by the open blocks they were placed for: a block opened and
+  // collapsed again lands its earlier layout without waiting for ELK. Beyond
+  // `KEPT_LAYOUTS`, the least recently used is dropped.
+  const placings = createMemo(
+    on([tree, () => props.files], () => new Map<string, PlacedGraph>()),
+  );
+
   // Breadth-first from the top, the block hiding the most relations first,
   // while the visible boxes stay within `limit`. A finite limit never opens a
   // block that hides no relations; `Infinity` opens every block.
@@ -414,10 +426,27 @@ function StructureGraph(props: {
     // layout's failure too.
     try {
       const { elk, failed } = elkWorker;
-      const next = await Promise.race([
-        place(await elk, tree(), open(), props.files, props.fileIndexes),
-        failed,
-      ]);
+      // Read before the first await, so the key names what is placed even
+      // when the open blocks change while ELK loads.
+      const cache = placings();
+      const blocks = tree();
+      const opened = open();
+      const { files, fileIndexes } = props;
+      const key = [...opened].sort().join("\n");
+      let next = cache.get(key);
+      if (next === undefined) {
+        next = await Promise.race([
+          place(await elk, blocks, opened, files, fileIndexes),
+          failed,
+        ]);
+      } else {
+        // Map keeps insertion order: the first key is the least recently used.
+        cache.delete(key);
+      }
+      cache.set(key, next);
+      if (cache.size > KEPT_LAYOUTS) {
+        cache.delete(expect(cache.keys().next().value));
+      }
       if (run !== layoutRun) {
         return;
       }
