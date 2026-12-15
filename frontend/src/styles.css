@@ -5839,7 +5839,8 @@ h1 {
   stroke-width: 3.5;
 }
 
-.structure-edge-group.dimmed {
+/* While a block has the focus, the arrows not its own are dimmed. */
+.structure-focusing .structure-edge-group:not(.focused) {
   opacity: 0.25;
 }
 

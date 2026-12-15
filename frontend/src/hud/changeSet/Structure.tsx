@@ -8,6 +8,7 @@ import {
   For,
   Show,
   createMemo,
+  createSelector,
   createSignal,
   createUniqueId,
   on,
@@ -620,16 +621,17 @@ function StructureGraph(props: {
     if (layout === null || id === null) {
       return null;
     }
-    const arrows = new Set<string>();
     const ends = new Set<string>();
     for (const arrow of layout.arrows) {
       if (arrow.from.id === id || arrow.to.id === id) {
-        arrows.add(arrow.key);
         ends.add(arrow.from.id === id ? arrow.to.id : arrow.from.id);
       }
     }
-    return { id, arrows, ends };
+    return { id, ends };
   });
+  // Reaches only the arrows of the blocks gaining and losing the focus: a
+  // hover that reran a thousand arrows stalled its frame.
+  const isFocus = createSelector(() => focus()?.id ?? null);
 
   const pickedArrow = (): string | null => {
     const current = selected();
@@ -1228,10 +1230,8 @@ function StructureGraph(props: {
                       <g
                         class="structure-edge-group"
                         classList={{
-                          focused: focus()?.arrows.has(arrow.key) === true,
-                          dimmed:
-                            focus() !== null &&
-                            focus()?.arrows.has(arrow.key) !== true,
+                          focused:
+                            isFocus(arrow.from.id) || isFocus(arrow.to.id),
                           picked: picked(),
                         }}
                         onClick={(event) => {
