@@ -5500,6 +5500,8 @@ h1 {
   top: 0;
   left: 0;
   display: block;
+  /* Its own layer: panning moves it without painting the graph again. */
+  will-change: transform;
 }
 
 /* Each nesting depth has its own resting tone, so a block reads apart from
