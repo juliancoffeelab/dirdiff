@@ -13,7 +13,7 @@ dependencies = [
     "fastapi>=0.136.3,<0.137",
     "pillow>=12.3.0,<13",
     "sqlalchemy>=2.0.50,<2.1",
-    "tree-sitter>=0.26.0,<0.27",
+    "tree-sitter>=0.27.0,<0.28",
     "tree-sitter-bash>=0.25.1,<0.26",
     "tree-sitter-c>=0.24.2,<0.25",
     "tree-sitter-clojure @ git+https://github.com/juliancoffeelab/tree-sitter-clojure-py.git@6b0448c5465bc5826ba830c588a3be8537804449",
